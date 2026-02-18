@@ -118,7 +118,7 @@ Start the server. By default, it uses the modern streamable-http transport.
 python -m coveo_mcp_server
 ```
 
-The server will be available at http://127.0.0.1:8000.
+The server will be available at http://127.0.0.1:8000/mcp.
 
 #### Alternative Transport Options
 The server supports multiple transport methods:
@@ -126,11 +126,6 @@ The server supports multiple transport methods:
 - **Streamable HTTP** (Default): The new standard for MCP servers
     ```bash
     python -m coveo_mcp_server
-    ```
-
-- **SSE Transport** (Legacy): For older clients that require SSE
-    ```bash
-    USE_SSE=true python -m coveo_mcp_server
     ```
 
 - **STDIO Transport**: For direct stdio communication
@@ -144,7 +139,7 @@ The server supports multiple transport methods:
 - **Grounded Generative Answering**: Go beyond search results with AI-generated answers complete with citations from your indexed content.
 - **Semantic Passage Retrieval**: Intelligently extracts the most relevant text snippets, not just whole documents.
 - **Easy Configuration**: Simple setup using a `.env` file for your Coveo credentials.
-- **Multiple Transports**: Supports modern `streamable-http`, legacy `SSE`, and direct `STDIO` for maximum client compatibility.
+- **Multiple Transports**: Supports modern `streamable-http` and direct `STDIO` for client compatibility.
 - **Fully Tested**: Includes a comprehensive test suite with `pytest` to ensure reliability.
 
 ## Development & Testing
@@ -182,23 +177,34 @@ If you want to edit the source code or contribute to this project, set up a loca
 ## Testing Your Server
 
 ### Testing with MCP Inspector
-You can test the server with the MCP Inspector in two ways:
-
-1. Using the `mcp dev` command:
+Start MCP Inspector:
 ```bash
 mcp dev src/coveo_mcp_server/__main__.py
 ```
-This will start the MCP Inspector at http://localhost:5173, where you can interact with and test the server's functionality.
 
-2. Using `npx` with the MCP Inspector:
+This starts the Inspector UI and proxy (for MCP Inspector `v0.20.0`, the UI is typically on `http://localhost:6274` with an auth token in the URL).
+
+#### Streamable HTTP (recommended)
+1. In a separate terminal, start the server:
 ```bash
-npx @modelcontextprotocol/inspector \
-  uv \
-  --directory /[path to project]/coveo-mcp-server \
-  run \
-  --with mcp \
-  mcp run src/coveo_mcp_server/__main__.py
+python -m coveo_mcp_server
 ```
+2. In MCP Inspector, use:
+   - **Transport Type**: `Streamable HTTP`
+   - **URL**: `http://127.0.0.1:8000/mcp`
+   - **Connection Type**: `Via Proxy` (or `Direct` if your local setup allows it)
+3. Click **Connect**, then **List Tools** in the Tools tab.
+
+Notes:
+- A browser `GET /mcp` can return `406 Not Acceptable`; this is expected.
+- `OPTIONS /mcp` can return `405 Method Not Allowed`; this is also expected.
+- The actual MCP traffic is `POST /mcp`.
+
+#### STDIO
+In MCP Inspector, use:
+- **Transport Type**: `STDIO`
+- **Command**: `uv`
+- **Arguments**: `run --with mcp mcp run src/coveo_mcp_server/__main__.py`
 
 ### Testing your server with Claude for Desktop
 
@@ -254,5 +260,4 @@ python test_transports.py
 
 This script will verify that:
 - Streamable-HTTP transport starts correctly (default)
-- SSE transport starts correctly (legacy)
 - STDIO transport can be imported and initialized
