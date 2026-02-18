@@ -80,6 +80,58 @@ Use answer_question when you need a complete, consistent, and well-structured an
 
 **Output:** A generated answer from Coveo sources with citations.
 
+## MCP Apps (Interactive Tool Views)
+
+MCP Apps use three different protocol concepts together. They are intentionally separate:
+
+- **Tools**: executable server operations. In this project, tools call Coveo APIs and return data.
+- **Resources**: retrievable content blobs. In this project, resources are HTML app bundles (`ui://...`) rendered by compatible hosts.
+- **Apps**: host-side behavior that links a tool to a UI resource, then sends tool lifecycle events (`tool-input`, `tool-result`) to that UI.
+
+### Why We Need Tools, Resources, and Apps
+
+- Tools are the source of truth for business logic and data access.
+- Resources keep UI delivery separate from tool execution.
+- Apps let a host combine both: execute a tool and render a view for the result.
+- This separation keeps text-only clients fully compatible, because they can use tools without rendering resources.
+
+### Runtime Flow
+
+1. Host lists tools and finds `_meta.ui.resourceUri` (and `ui/resourceUri`) on a tool.
+2. Host reads the referenced `ui://...` resource (HTML app).
+3. Host executes the tool and sends input/result notifications to the app iframe.
+4. App renders the result.
+5. Non-UI hosts skip steps 2-4 and use the normal tool output directly.
+
+```mermaid
+flowchart LR
+    HOST["MCP Host"] -->|"tools/list"| SERVER["Coveo MCP Server"]
+    SERVER -->|"tool _meta.ui.resourceUri"| HOST
+    HOST -->|"resources/read ui://..."| SERVER
+    SERVER -->|"HTML app resource"| HOST
+    HOST -->|"tools/call"| SERVER
+    SERVER -->|"Coveo API result"| HOST
+    HOST -->|"ui/notifications/tool-input + tool-result"| APP["MCP App (iframe)"]
+```
+
+### Tool-to-Resource Mapping
+
+- `search_coveo` -> `ui://coveo/search`
+- `passage_retrieval` -> `ui://coveo/passages`
+- `answer_question` -> `ui://coveo/answer`
+
+Each tool includes UI metadata and invocation status labels. Tool names, inputs, and outputs remain unchanged.
+
+### Build MCP App Assets
+
+The UI source code lives in `mcp_apps_ui/` (TypeScript + Vite). Built HTML artifacts are copied to `src/coveo_mcp_server/mcp_apps/` and served directly by the Python server.
+
+```bash
+npm --prefix mcp_apps_ui install
+npm --prefix mcp_apps_ui run build
+```
+
+Run this build whenever you change files in `mcp_apps_ui/`.
 
 ## Get Started in 4 steps
 Go from zero to a running Coveo MCP server in minutes.

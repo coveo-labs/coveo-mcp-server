@@ -2,12 +2,76 @@ from typing import Any, Dict
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
 from coveo_mcp_server.coveo_api import make_coveo_request, retrieve_passages, generate_answer
+from coveo_mcp_server.mcp_apps import (
+    ANSWER_APP_URI,
+    PASSAGES_APP_URI,
+    SEARCH_APP_URI,
+    build_mcp_app_resource,
+)
 
 load_dotenv()
 
 mcp = FastMCP("coveo_mcp_server", stateless_http=True, json_response=True)
 
-@mcp.tool()
+mcp.add_resource(
+    build_mcp_app_resource(
+        SEARCH_APP_URI,
+        name="coveo-search-app",
+        title="Coveo Search App",
+        description="MCP App UI for search_coveo results.",
+    )
+)
+mcp.add_resource(
+    build_mcp_app_resource(
+        PASSAGES_APP_URI,
+        name="coveo-passages-app",
+        title="Coveo Passages App",
+        description="MCP App UI for passage_retrieval results.",
+    )
+)
+mcp.add_resource(
+    build_mcp_app_resource(
+        ANSWER_APP_URI,
+        name="coveo-answer-app",
+        title="Coveo Answer App",
+        description="MCP App UI for answer_question results.",
+    )
+)
+
+def _tool_meta(resource_uri: str, invoking: str, invoked: str) -> Dict[str, Any]:
+    """Build MCP App metadata for a tool."""
+    return {
+        "ui": {
+            "resourceUri": resource_uri,
+            "toolInvocation": {
+                "invoking": invoking,
+                "invoked": invoked,
+            },
+        },
+        "ui/resourceUri": resource_uri,
+        "ui/toolInvocation/invoking": invoking,
+        "ui/toolInvocation/invoked": invoked,
+    }
+
+
+SEARCH_TOOL_META = _tool_meta(
+    resource_uri=SEARCH_APP_URI,
+    invoking="Searching Coveo...",
+    invoked="Search results ready",
+)
+PASSAGES_TOOL_META = _tool_meta(
+    resource_uri=PASSAGES_APP_URI,
+    invoking="Retrieving passages...",
+    invoked="Passages ready",
+)
+ANSWER_TOOL_META = _tool_meta(
+    resource_uri=ANSWER_APP_URI,
+    invoking="Generating answer...",
+    invoked="Answer ready",
+)
+
+
+@mcp.tool(meta=SEARCH_TOOL_META)
 async def search_coveo(query: str, numberOfResults: int = 5) -> Dict[str, Any]:
     """
     Use search_coveo when the goal is to retrieve metadata, titles, or URLs related to documents.
@@ -48,7 +112,7 @@ async def search_coveo(query: str, numberOfResults: int = 5) -> Dict[str, Any]:
     return {"error": data.get("error", "Unknown error occurred") if data else "Unknown error occurred"}
 
 
-@mcp.tool()
+@mcp.tool(meta=PASSAGES_TOOL_META)
 async def passage_retrieval(query: str, numberOfPassages: int = 5) -> Dict[str, Any]:
     """
     Use passage_retrieval to extract highly relevant text snippets from documents.
@@ -74,7 +138,7 @@ async def passage_retrieval(query: str, numberOfPassages: int = 5) -> Dict[str, 
         return {"error": f"Error retrieving passages: {str(e)}"}
 
 
-@mcp.tool()
+@mcp.tool(meta=ANSWER_TOOL_META)
 async def answer_question(query: str) -> str:
     """
     Use answer_question when the query requires a complete, consistent, and well-structured answer.

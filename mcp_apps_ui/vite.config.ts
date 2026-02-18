@@ -1,0 +1,26 @@
+import { resolve } from "node:path";
+import { defineConfig } from "vite";
+import { viteSingleFile } from "vite-plugin-singlefile";
+
+const entry = process.env.MCP_APP_ENTRY;
+const entryMap: Record<string, string> = {
+  search: "search.html",
+  passages: "passages.html",
+  answer: "answer.html"
+};
+
+if (!entry || !entryMap[entry]) {
+  throw new Error("Set MCP_APP_ENTRY to one of: search, passages, answer");
+}
+
+export default defineConfig({
+  base: "./",
+  plugins: [viteSingleFile()],
+  build: {
+    outDir: `dist/${entry}`,
+    emptyOutDir: true,
+    rollupOptions: {
+      input: resolve(__dirname, entryMap[entry])
+    }
+  }
+});
