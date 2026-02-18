@@ -104,14 +104,20 @@ MCP Apps use three different protocol concepts together. They are intentionally 
 5. Non-UI hosts skip steps 2-4 and use the normal tool output directly.
 
 ```mermaid
-flowchart LR
-    HOST["MCP Host"] -->|"tools/list"| SERVER["Coveo MCP Server"]
-    SERVER -->|"tool _meta.ui.resourceUri"| HOST
-    HOST -->|"resources/read ui://..."| SERVER
-    SERVER -->|"HTML app resource"| HOST
-    HOST -->|"tools/call"| SERVER
-    SERVER -->|"Coveo API result"| HOST
-    HOST -->|"ui/notifications/tool-input + tool-result"| APP["MCP App (iframe)"]
+sequenceDiagram
+    participant Host as MCP Host
+    participant Server as Coveo MCP Server
+    participant App as MCP App (iframe)
+
+    Host->>Server: tools/list
+    Server-->>Host: tools + _meta.ui.resourceUri
+    Host->>Server: resources/read ui://coveo/tool
+    Server-->>Host: MIME text/html profile mcp-app
+    Host->>Server: tools/call tool
+    Server-->>Host: tool result (Coveo data)
+    Host->>App: ui/notifications/tool-input
+    Host->>App: ui/notifications/tool-result
+    Note over Host,App: Non-UI hosts skip resource/app steps and use tool output directly.
 ```
 
 ### Tool-to-Resource Mapping
