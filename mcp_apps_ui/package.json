@@ -12,9 +12,22 @@
     "build": "npm run build:ui && npm run copy:dist"
   },
   "dependencies": {
+    "@coveord/plasma-mantine": "^56.21.0",
+    "@coveord/plasma-react-icons": "^56.20.0",
+    "@coveord/plasma-tokens": "^56.20.0",
+    "@mantine/code-highlight": "^8.3.15",
+    "@mantine/core": "^8.3.15",
+    "@mantine/dates": "^8.3.15",
+    "@mantine/form": "^8.3.15",
+    "@mantine/hooks": "^8.3.15",
+    "@mantine/modals": "^8.3.15",
+    "@mantine/notifications": "^8.3.15",
     "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "@vitejs/plugin-react": "^5.1.4",
     "dompurify": "^3.2.4",
-    "marked": "^15.0.12"
+    "marked": "^15.0.12",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4"
   },
   "devDependencies": {
     "typescript": "^5.9.2",

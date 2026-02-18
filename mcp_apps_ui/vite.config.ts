@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
 import { viteSingleFile } from "vite-plugin-singlefile";
 
 const entry = process.env.MCP_APP_ENTRY;
@@ -15,7 +16,7 @@ if (!entry || !entryMap[entry]) {
 
 export default defineConfig({
   base: "./",
-  plugins: [viteSingleFile()],
+  plugins: [react(), viteSingleFile()],
   build: {
     outDir: `dist/${entry}`,
     emptyOutDir: true,

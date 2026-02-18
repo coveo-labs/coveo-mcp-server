@@ -5,74 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Coveo Answer App</title>
     <style>
-      :root {
-        font-family: var(--font-sans, "IBM Plex Sans", "Avenir Next", sans-serif);
-        color: var(--color-text-primary, #132038);
-        background: var(--color-background-primary, #f4f7fb);
-      }
-      * { box-sizing: border-box; }
-      body {
+      html,
+      body,
+      #app {
         margin: 0;
         min-height: 100vh;
-        background:
-          radial-gradient(circle at top center, rgba(16, 151, 226, 0.16), transparent 45%),
-          radial-gradient(circle at bottom right, rgba(26, 84, 176, 0.16), transparent 50%),
-          var(--color-background-primary, #f4f7fb);
-      }
-      #app { min-height: 100vh; padding: 24px; }
-      .panel {
-        max-width: 900px;
-        margin: 0 auto;
-        border: 1px solid var(--color-border-primary, rgba(19, 32, 56, 0.12));
-        border-radius: 16px;
-        background: var(--color-background-secondary, rgba(255, 255, 255, 0.86));
-        box-shadow: 0 12px 36px rgba(20, 37, 68, 0.12);
-        backdrop-filter: blur(10px);
-        padding: 20px;
-      }
-      h1 {
-        margin: 0 0 6px 0;
-        font-size: var(--font-heading-md-size, 1.35rem);
-        letter-spacing: 0.01em;
-      }
-      .subtle {
-        margin: 0 0 18px 0;
-        color: var(--color-text-secondary, #445067);
-        font-size: var(--font-text-sm-size, 0.92rem);
-      }
-      .status {
-        margin: 0;
-        color: var(--color-text-secondary, #445067);
-      }
-      .error {
-        margin: 0;
-        color: #a41e34;
-        font-weight: 600;
-      }
-      .answer {
-        line-height: 1.5;
-        color: var(--color-text-primary, #132038);
-      }
-      .answer pre {
-        background: rgba(18, 33, 56, 0.08);
-        border-radius: 10px;
-        padding: 10px;
-        overflow-x: auto;
-      }
-      .answer code {
-        font-family: var(--font-mono, "IBM Plex Mono", "SFMono-Regular", monospace);
-      }
-      .answer a {
-        color: #005eb8;
-        text-decoration: none;
-      }
-      .answer a:hover {
-        text-decoration: underline;
       }
     </style>
   </head>
   <body>
     <main id="app" data-app="answer">Loading answer app...</main>
-    <script type="module" src="/src/answer-app.ts"></script>
+    <script type="module" src="/src/answer-app.tsx"></script>
   </body>
 </html>
