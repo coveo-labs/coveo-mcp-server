@@ -4,9 +4,18 @@ import os
 import pytest
 
 from coveo_mcp_server.server import (
+    mcp,
     search_coveo,
     passage_retrieval,
     answer_question
+)
+from coveo_mcp_server.mcp_apps import (
+    ANSWER_APP_URI,
+    MCP_APP_MIME_TYPE,
+    PASSAGES_APP_URI,
+    SEARCH_APP_URI,
+    list_app_resource_uris,
+    load_app_html,
 )
 
 
@@ -183,3 +192,51 @@ async def test_empty_queries():
     # Test answer_question with empty query
     result = await answer_question("")
     assert result == "Error: Query cannot be empty"
+
+
+@pytest.mark.asyncio
+async def test_tool_metadata_contains_mcp_app_links():
+    """Ensure each tool publishes MCP App metadata."""
+    tools = await mcp.list_tools()
+    tools_by_name = {tool.name: tool for tool in tools}
+
+    expected_uris = {
+        "search_coveo": SEARCH_APP_URI,
+        "passage_retrieval": PASSAGES_APP_URI,
+        "answer_question": ANSWER_APP_URI,
+    }
+
+    for tool_name, expected_uri in expected_uris.items():
+        assert tool_name in tools_by_name
+        metadata = tools_by_name[tool_name].model_dump(by_alias=True).get("_meta")
+        assert metadata is not None
+        assert metadata["ui"]["resourceUri"] == expected_uri
+        assert metadata["ui/resourceUri"] == expected_uri
+        assert isinstance(metadata["ui"]["toolInvocation"]["invoking"], str)
+        assert isinstance(metadata["ui"]["toolInvocation"]["invoked"], str)
+
+
+@pytest.mark.asyncio
+async def test_list_resources_contains_mcp_apps():
+    """Ensure MCP App resources are exposed with the expected MIME type."""
+    resources = await mcp.list_resources()
+    resources_by_uri = {str(resource.uri): resource for resource in resources}
+
+    for resource_uri in list_app_resource_uris():
+        assert resource_uri in resources_by_uri
+        assert resources_by_uri[resource_uri].mimeType == MCP_APP_MIME_TYPE
+
+
+def test_load_app_html_returns_compiled_assets():
+    """Ensure all compiled MCP App HTML assets are readable."""
+    expected_markers = {
+        SEARCH_APP_URI: 'data-app="search"',
+        PASSAGES_APP_URI: 'data-app="passages"',
+        ANSWER_APP_URI: 'data-app="answer"',
+    }
+
+    for resource_uri in list_app_resource_uris():
+        html = load_app_html(resource_uri)
+        assert "<!doctype html>" in html.lower()
+        assert "<main id=\"app\"" in html
+        assert expected_markers[resource_uri] in html

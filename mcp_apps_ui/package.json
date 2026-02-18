@@ -1,0 +1,24 @@
+{
+  "name": "coveo-mcp-apps-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:search": "MCP_APP_ENTRY=search vite build",
+    "build:passages": "MCP_APP_ENTRY=passages vite build",
+    "build:answer": "MCP_APP_ENTRY=answer vite build",
+    "build:ui": "npm run build:search && npm run build:passages && npm run build:answer",
+    "copy:dist": "node ./scripts/copy-dist.mjs",
+    "build": "npm run build:ui && npm run copy:dist"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "dompurify": "^3.2.4",
+    "marked": "^15.0.12"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.2",
+    "vite": "^7.1.7",
+    "vite-plugin-singlefile": "^2.3.0"
+  }
+}
