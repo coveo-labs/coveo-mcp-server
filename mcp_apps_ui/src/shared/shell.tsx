@@ -8,15 +8,12 @@ import {
   BlankSlate,
   Code,
   Group,
-  Header,
-  Paper,
   Plasmantine,
   Stack,
   Text,
   ThemeIcon
 } from "./plasma";
 import {
-  AiSize16Px,
   AttentionSize16Px,
   ClockSize16Px,
   InfoSize16Px,
@@ -27,10 +24,8 @@ import { ReactNode } from "react";
 import type { ToolRuntimePhase, ToolRuntimeState } from "./runtime";
 
 type ToolAppShellProps = {
+  toolIcon: ReactNode;
   title: string;
-  description: string;
-  navigationLabel: string;
-  navigationIcon: ReactNode;
   state: ToolRuntimeState<unknown>;
   children: ReactNode;
 };
@@ -121,72 +116,53 @@ function StatusContent({ state }: { state: ToolRuntimeState<unknown> }) {
   );
 }
 
-export function ToolAppShell({ title, description, navigationLabel, navigationIcon, state, children }: ToolAppShellProps) {
+export function ToolAppShell({ toolIcon, title, state, children }: ToolAppShellProps) {
   const query = getQuery(state.arguments);
   const hasContent = state.phase === "ready";
+  const headerHeight = 60;
 
   return (
     <Plasmantine theme={{ primaryColor: "teal", fontSmoothing: true }}>
-      <AppShell
-        padding="md"
-        header={{ height: 64 }}
-        navbar={{
-          width: 280,
-          breakpoint: "sm",
-          collapsed: { mobile: true }
-        }}
-      >
+      <AppShell padding="md" header={{ height: headerHeight }}>
         <AppShell.Header>
-          <Group h="100%" px="md" justify="space-between" wrap="nowrap">
-            <Group gap="sm" wrap="nowrap">
+          <Group h="100%" px="md" py={6} gap="sm" justify="space-between" align="center" wrap="nowrap">
+            <Group gap="xs" wrap="nowrap" style={{ minWidth: 0, flex: "1 1 auto" }}>
               <ThemeIcon variant="light" color="teal" size={24} style={{ flexShrink: 0 }}>
-                <AiSize16Px width={20} height={20} />
+                {toolIcon}
               </ThemeIcon>
-              <Text fw={600}>Coveo MCP Apps</Text>
+              <Text
+                fw={600}
+                size="lg"
+                style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              >
+                {title}
+              </Text>
             </Group>
-            <Badge color={getPhaseColor(state.phase)} variant="light">
-              {getPhaseLabel(state.phase)}
-            </Badge>
+
+            <Group gap="xs" wrap="nowrap" style={{ minWidth: 0, flex: "0 1 auto" }}>
+              {query ? (
+                <Code
+                  c="bright"
+                  style={{
+                    minWidth: 0,
+                    maxWidth: 320,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap"
+                  }}
+                >
+                  {query}
+                </Code>
+              ) : null}
+              <Badge color={getPhaseColor(state.phase)} variant="light" style={{ flexShrink: 0 }}>
+                {getPhaseLabel(state.phase)}
+              </Badge>
+            </Group>
           </Group>
         </AppShell.Header>
 
-        <AppShell.Navbar p="md">
-          <Stack gap="md">
-            <Group gap="sm" wrap="nowrap">
-              <ThemeIcon variant="light" color="teal" size={24} style={{ flexShrink: 0 }}>
-                {navigationIcon}
-              </ThemeIcon>
-              <Text fw={600}>{navigationLabel}</Text>
-            </Group>
-            <Text size="sm" c="dimmed">
-              {description}
-            </Text>
-            {query ? (
-              <Paper withBorder p="xs" radius="md">
-                <Stack gap="xs">
-                  <Text size="xs" c="dimmed">
-                    Query
-                  </Text>
-                  <Code>{query}</Code>
-                </Stack>
-              </Paper>
-            ) : null}
-          </Stack>
-        </AppShell.Navbar>
-
         <AppShell.Main>
-          <Stack gap="lg">
-            <Header description={description}>{title}</Header>
-            {query ? (
-              <Group gap="xs" wrap="nowrap">
-                <Badge color="teal" variant="light">
-                  Active Query
-                </Badge>
-                <Code>{query}</Code>
-              </Group>
-            ) : null}
-            {hasContent ? children : <StatusContent state={state} />}
-          </Stack>
+          {hasContent ? children : <StatusContent state={state} />}
         </AppShell.Main>
       </AppShell>
     </Plasmantine>

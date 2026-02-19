@@ -1,5 +1,4 @@
 import {
-  Badge,
   Button,
   CopyButton,
   Group,
@@ -14,11 +13,11 @@ import {
   GenerativeAnsweringSize16Px,
   ListSize16Px
 } from "@coveord/plasma-react-icons";
-import DOMPurify from "dompurify";
-import { marked } from "marked";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 
+import { ContentViewMode, ContentViewToggle } from "./shared/content-view-toggle";
+import { renderSanitizedMarkdown } from "./shared/markdown";
 import { asRecord, readTextContentBlocks } from "./shared/parsing";
 import { ToolAppShell } from "./shared/shell";
 import { ParsedPayload, useToolRuntime } from "./shared/runtime";
@@ -117,22 +116,16 @@ const runtimeOptions = {
 function AnswerApp() {
   const state = useToolRuntime<AnswerPayload>(runtimeOptions);
   const answer = state.payload?.answer ?? "";
+  const [viewMode, setViewMode] = useState<ContentViewMode>("formatted");
 
   const sanitizedMarkdown = useMemo(() => {
-    if (!answer.trim()) {
-      return "";
-    }
-
-    const parsedMarkdown = marked.parse(answer, { async: false }) as string;
-    return DOMPurify.sanitize(parsedMarkdown);
+    return renderSanitizedMarkdown(answer);
   }, [answer]);
 
   return (
     <ToolAppShell
+      toolIcon={<GenerativeAnsweringSize16Px width={16} height={16} />}
       title="Generated Answer"
-      description="Answer from the latest answer_question tool call."
-      navigationLabel="Answer"
-      navigationIcon={<GenerativeAnsweringSize16Px width={20} height={20} />}
       state={state}
     >
       <Stack gap="md">
@@ -143,9 +136,7 @@ function AnswerApp() {
             </ThemeIcon>
             <Text fw={600}>Generated response</Text>
           </Group>
-          <Badge color="teal" variant="light">
-            Markdown
-          </Badge>
+          <ContentViewToggle mode={viewMode} onChange={setViewMode} />
         </Group>
 
         <Paper withBorder p="lg" radius="md">
@@ -166,9 +157,15 @@ function AnswerApp() {
               </CopyButton>
             </Group>
 
-            <Typography>
-              <div dangerouslySetInnerHTML={{ __html: sanitizedMarkdown }} />
-            </Typography>
+            {viewMode === "formatted" ? (
+              <Typography>
+                <div dangerouslySetInnerHTML={{ __html: sanitizedMarkdown }} />
+              </Typography>
+            ) : (
+              <Text size="sm" ff="monospace" style={{ whiteSpace: "pre-wrap" }}>
+                {answer}
+              </Text>
+            )}
           </Stack>
         </Paper>
       </Stack>

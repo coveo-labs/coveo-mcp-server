@@ -65,10 +65,8 @@ function SearchApp() {
 
   return (
     <ToolAppShell
+      toolIcon={<SearchSize16Px width={16} height={16} />}
       title="Search Results"
-      description="Results from the latest search_coveo tool call."
-      navigationLabel="Search"
-      navigationIcon={<SearchSize16Px width={20} height={20} />}
       state={state}
     >
       <Stack gap="md">

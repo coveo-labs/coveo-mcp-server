@@ -6,15 +6,19 @@ import {
   Spoiler,
   Stack,
   Text,
-  ThemeIcon
+  ThemeIcon,
+  Typography
 } from "./shared/plasma";
 import {
   ExternalSize16Px,
   FileSize16Px,
   SfArticleSize16Px
 } from "@coveord/plasma-react-icons";
+import { useState } from "react";
 import { createRoot } from "react-dom/client";
 
+import { ContentViewMode, ContentViewToggle } from "./shared/content-view-toggle";
+import { renderSanitizedMarkdown } from "./shared/markdown";
 import { extractPayloadCandidates } from "./shared/parsing";
 import { ToolAppShell } from "./shared/shell";
 import { ParsedPayload, useToolRuntime } from "./shared/runtime";
@@ -56,10 +60,10 @@ const runtimeOptions = {
   appName: "Coveo Passage App",
   toolName: "passage_retrieval",
   waitingMessage: "Waiting for tool input...",
-  loadingMessage: "Retrieving passages from Coveo...",
-  emptyMessage: "No passages returned by Coveo for this query.",
-  cancelledMessage: "Passage retrieval was cancelled.",
-  fallbackErrorMessage: "Failed to fetch passages",
+  loadingMessage: "Retrieving results from Coveo...",
+  emptyMessage: "No results returned by Coveo for this query.",
+  cancelledMessage: "Retrieval was cancelled.",
+  fallbackErrorMessage: "Failed to fetch results",
   parsePayload: parsePassagesPayload,
   isPayloadEmpty: (payload: PassagePayload) => payload.passages.length === 0
 };
@@ -67,13 +71,12 @@ const runtimeOptions = {
 function PassagesApp() {
   const state = useToolRuntime<PassagePayload>(runtimeOptions);
   const passages = state.payload?.passages ?? [];
+  const [viewMode, setViewMode] = useState<ContentViewMode>("formatted");
 
   return (
     <ToolAppShell
+      toolIcon={<SfArticleSize16Px width={16} height={16} />}
       title="Passage Retrieval"
-      description="Passages from the latest passage_retrieval tool call."
-      navigationLabel="Passages"
-      navigationIcon={<SfArticleSize16Px width={20} height={20} />}
       state={state}
     >
       <Stack gap="md">
@@ -82,11 +85,14 @@ function PassagesApp() {
             <ThemeIcon variant="light" color="teal" size={24} style={{ flexShrink: 0 }}>
               <FileSize16Px width={16} height={16} />
             </ThemeIcon>
-            <Text fw={600}>Retrieved passages</Text>
+            <Text fw={600}>Retrieved content</Text>
           </Group>
-          <Badge color="teal" variant="light">
-            {passages.length} passages
-          </Badge>
+          <Group gap="sm" wrap="nowrap">
+            <Badge color="teal" variant="light">
+              {passages.length} results
+            </Badge>
+            <ContentViewToggle mode={viewMode} onChange={setViewMode} />
+          </Group>
         </Group>
 
         <Stack gap="sm">
@@ -95,7 +101,8 @@ function PassagesApp() {
             const title = document.title?.trim() || "Untitled document";
             const permanentId = document.permanentid?.trim();
             const href = document.clickableuri ?? document.clickUri ?? document.uri;
-            const text = passage.text?.trim() || "No passage text available.";
+            const text = passage.text?.trim() || "No content available.";
+            const sanitizedPassage = viewMode === "formatted" ? renderSanitizedMarkdown(text) : "";
 
             return (
               <Card key={`${title}-${index}`} withBorder radius="md" padding="md">
@@ -120,9 +127,15 @@ function PassagesApp() {
                   </Group>
 
                   <Spoiler maxHeight={144} showLabel="Show more" hideLabel="Show less">
-                    <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
-                      {text}
-                    </Text>
+                    {viewMode === "formatted" ? (
+                      <Typography>
+                        <div dangerouslySetInnerHTML={{ __html: sanitizedPassage }} />
+                      </Typography>
+                    ) : (
+                      <Text size="sm" ff="monospace" style={{ whiteSpace: "pre-wrap" }}>
+                        {text}
+                      </Text>
+                    )}
                   </Spoiler>
                 </Stack>
               </Card>
