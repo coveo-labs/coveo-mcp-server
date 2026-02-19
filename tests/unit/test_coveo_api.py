@@ -8,11 +8,13 @@ import pytest
 import httpx
 
 from coveo_mcp_server.coveo_api import (
+    format_commerce_search_response,
+    generate_answer,
     make_coveo_request,
     format_search_response,
     format_passage_retrieval_response,
     retrieve_passages,
-    generate_answer,
+    search_commerce,
     SearchContext
 )
 
@@ -23,7 +25,9 @@ def mock_env_vars():
     with patch.dict(os.environ, {
         "COVEO_API_KEY": "mock-api-key",
         "COVEO_ORGANIZATION_ID": "mock-org-id",
-        "COVEO_ANSWER_CONFIG_ID": "mock-config-id"
+        "COVEO_ANSWER_CONFIG_ID": "mock-config-id",
+        "COVEO_COMMERCE_TRACKING_ID": "mock-tracking-id",
+        "COVEO_COMMERCE_CLIENT_ID": "58bb4b98-1daa-4767-8c15-90a0ea67645c",
     }):
         yield
 
@@ -312,3 +316,233 @@ async def test_generate_answer_exception():
         
         # Verify result contains error
         assert "Error generating answer: Test exception" in result
+
+
+def test_format_commerce_search_response_with_fallbacks():
+    """Test formatting of commerce search responses with fallback extraction."""
+    response = {
+        "result": {
+            "products": [
+                {
+                    "productId": "prod-1",
+                    "name": "Premium Backpack",
+                    "brand": "Coveo",
+                    "description": "Durable and lightweight",
+                    "imageUrl": "https://example.com/bag.jpg",
+                    "clickUri": "https://example.com/products/prod-1",
+                    "price": 149.99,
+                    "currency": "USD",
+                },
+                {
+                    "id": "prod-2",
+                    "title": "Unnamed",
+                    "price": {"amount": "25.00"},
+                },
+            ],
+            "pagination": {"totalEntries": 23},
+        }
+    }
+
+    formatted = format_commerce_search_response(response, query="backpack", page=1, per_page=5)
+
+    assert formatted["query"] == "backpack"
+    assert formatted["page"] == 1
+    assert formatted["perPage"] == 5
+    assert formatted["totalCount"] == 23
+    assert len(formatted["products"]) == 2
+
+    first_product = formatted["products"][0]
+    assert first_product["productId"] == "prod-1"
+    assert first_product["name"] == "Premium Backpack"
+    assert first_product["brand"] == "Coveo"
+    assert first_product["price"] == 149.99
+    assert first_product["currency"] == "USD"
+
+    second_product = formatted["products"][1]
+    assert second_product["productId"] == "prod-2"
+    assert second_product["price"] == 25.0
+    assert second_product["currency"] is None
+
+
+def test_format_commerce_search_response_maps_ec_fields():
+    """Test formatting of commerce responses containing ec_* fields."""
+    response = {
+        "products": [
+            {
+                "ec_product_id": "gid://shopify/ProductVariant/50677279588626",
+                "ec_name": "Bakt 9520 Kayak",
+                "ec_brand": "Barca",
+                "ec_description": "Inflatable touring kayak",
+                "ec_images": [{"uri": "https://cdn.example.com/kayak.jpg"}],
+                "ec_price": "499.90",
+                "ec_currency": "USD",
+                "ec_url": "https://barca-sports.myshopify.com/products/bakt_9520",
+            }
+        ],
+        "totalCount": 1,
+    }
+
+    formatted = format_commerce_search_response(response, query="kayak", page=0, per_page=5)
+    assert formatted["totalCount"] == 1
+    assert len(formatted["products"]) == 1
+
+    product = formatted["products"][0]
+    assert product["productId"] == "gid://shopify/ProductVariant/50677279588626"
+    assert product["name"] == "Bakt 9520 Kayak"
+    assert product["brand"] == "Barca"
+    assert product["description"] == "Inflatable touring kayak"
+    assert product["imageUrl"] == "https://cdn.example.com/kayak.jpg"
+    assert product["clickUri"] == "https://barca-sports.myshopify.com/products/bakt_9520"
+    assert product["price"] == 499.9
+    assert product["currency"] == "USD"
+
+
+@pytest.mark.asyncio
+async def test_search_commerce_success():
+    """Test successful commerce search request and normalization."""
+    mock_response = MagicMock()
+    mock_response.raise_for_status = MagicMock()
+    mock_response.json.return_value = {
+        "products": [
+            {
+                "productId": "prod-1",
+                "name": "Premium Backpack",
+                "price": {"amount": "149.99", "currency": "USD"},
+                "clickUri": "https://example.com/products/prod-1",
+            }
+        ],
+        "totalCount": 1,
+    }
+
+    mock_client = AsyncMock()
+    mock_client.post = AsyncMock(return_value=mock_response)
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=None)
+
+    with patch("httpx.AsyncClient", return_value=mock_client), \
+         patch("coveo_mcp_server.coveo_api.API_KEY", "mock-api-key"), \
+         patch("coveo_mcp_server.coveo_api.ORG_ID", "mock-org-id"), \
+         patch("coveo_mcp_server.coveo_api.COMMERCE_TRACKING_ID", "mock-tracking-id"):
+        result = await search_commerce("backpack", number_of_results=5, page=0)
+
+    assert result["query"] == "backpack"
+    assert result["perPage"] == 5
+    assert result["page"] == 0
+    assert result["totalCount"] == 1
+    assert len(result["products"]) == 1
+    assert result["products"][0]["productId"] == "prod-1"
+
+    post_call = mock_client.post.call_args
+    assert "commerce/v2/search" in post_call.args[0]
+    assert post_call.kwargs["json"]["query"] == "backpack"
+    assert post_call.kwargs["json"]["trackingId"] == "mock-tracking-id"
+    assert post_call.kwargs["json"]["clientId"] == "58bb4b98-1daa-4767-8c15-90a0ea67645c"
+    assert post_call.kwargs["json"]["perPage"] == 5
+    assert post_call.kwargs["json"]["context"] == {"view": {"url": "https://www.example.com/"}}
+
+
+@pytest.mark.asyncio
+async def test_search_commerce_http_error():
+    """Test commerce search request with HTTP error."""
+    mock_http_response = MagicMock()
+    mock_http_response.status_code = 403
+    mock_http_response.text = "Forbidden"
+
+    mock_response = MagicMock()
+    mock_response.raise_for_status.side_effect = httpx.HTTPStatusError(
+        "HTTP Error", request=MagicMock(), response=mock_http_response
+    )
+
+    mock_client = AsyncMock()
+    mock_client.post = AsyncMock(return_value=mock_response)
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=None)
+
+    with patch("httpx.AsyncClient", return_value=mock_client), \
+         patch("coveo_mcp_server.coveo_api.API_KEY", "mock-api-key"), \
+         patch("coveo_mcp_server.coveo_api.ORG_ID", "mock-org-id"), \
+         patch("coveo_mcp_server.coveo_api.COMMERCE_TRACKING_ID", "mock-tracking-id"):
+        result = await search_commerce("backpack")
+
+    assert result == {"error": "HTTP 403: Forbidden"}
+
+
+@pytest.mark.asyncio
+async def test_search_commerce_exception():
+    """Test commerce search request with general exception."""
+    mock_client = AsyncMock()
+    mock_client.post = AsyncMock(side_effect=Exception("Connection failure"))
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=None)
+
+    with patch("httpx.AsyncClient", return_value=mock_client), \
+         patch("coveo_mcp_server.coveo_api.API_KEY", "mock-api-key"), \
+         patch("coveo_mcp_server.coveo_api.ORG_ID", "mock-org-id"), \
+         patch("coveo_mcp_server.coveo_api.COMMERCE_TRACKING_ID", "mock-tracking-id"):
+        result = await search_commerce("backpack")
+
+    assert "error" in result
+    assert "Connection failure" in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_search_commerce_blank_tracking_id_is_rejected_locally():
+    """Whitespace tracking IDs should not be sent to Coveo."""
+    with patch.dict(
+        os.environ,
+        {
+            "COVEO_API_KEY": "mock-api-key",
+            "COVEO_ORGANIZATION_ID": "mock-org-id",
+            "COVEO_COMMERCE_TRACKING_ID": "   ",
+        },
+        clear=False,
+    ):
+        result = await search_commerce("backpack")
+
+    assert result == {"error": "COVEO_COMMERCE_TRACKING_ID is not configured"}
+
+
+@pytest.mark.asyncio
+async def test_search_commerce_blank_client_id_is_rejected_locally():
+    """Whitespace client IDs should not be sent to Coveo."""
+    with patch.dict(
+        os.environ,
+        {
+            "COVEO_API_KEY": "mock-api-key",
+            "COVEO_ORGANIZATION_ID": "mock-org-id",
+            "COVEO_COMMERCE_TRACKING_ID": "mock-tracking-id",
+            "COVEO_COMMERCE_CLIENT_ID": "  ",
+        },
+        clear=False,
+    ):
+        result = await search_commerce("backpack")
+
+    assert result == {"error": "COVEO_COMMERCE_CLIENT_ID is not configured"}
+
+
+@pytest.mark.asyncio
+async def test_search_commerce_uses_view_url_from_env():
+    """Commerce view URL can be overridden through environment variables."""
+    mock_response = MagicMock()
+    mock_response.raise_for_status = MagicMock()
+    mock_response.json.return_value = {"products": [], "totalCount": 0}
+
+    mock_client = AsyncMock()
+    mock_client.post = AsyncMock(return_value=mock_response)
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=None)
+
+    with patch("httpx.AsyncClient", return_value=mock_client), patch.dict(
+        os.environ,
+        {
+            "COVEO_API_KEY": "mock-api-key",
+            "COVEO_ORGANIZATION_ID": "mock-org-id",
+            "COVEO_COMMERCE_TRACKING_ID": "mock-tracking-id",
+            "COVEO_COMMERCE_VIEW_URL": "https://shop.example.com/category/backpacks",
+        },
+        clear=False,
+    ):
+        await search_commerce("backpack")
+
+    post_call = mock_client.post.call_args
+    assert post_call.kwargs["json"]["context"]["view"]["url"] == "https://shop.example.com/category/backpacks"

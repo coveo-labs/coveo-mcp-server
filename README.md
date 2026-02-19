@@ -25,12 +25,14 @@ flowchart TD
 
     subgraph Coveo Platform
         SEARCH_API["Search API"]
+        COMMERCE_API["Commerce Search API"]
         PASSAGE_API["Passage Retrieval API"]
         ANSWER_API["Generative Answering API"]
     end
 
     MCP_CLIENT -- "Requests tools" --> MCP_SERVER
     MCP_SERVER -- "Calls API" --> SEARCH_API
+    MCP_SERVER -- "Calls API" --> COMMERCE_API
     MCP_SERVER -- "Calls API" --> PASSAGE_API
     MCP_SERVER -- "Calls API" --> ANSWER_API
 ```
@@ -60,6 +62,17 @@ Use search_coveo to retrieve metadata, titles, or URLs. Ideal for broadly explor
 - `numberOfResults` (int, optional, default: 5)
 
 **Output:** JSON formatted search results or an error message.
+
+### 🛠️ commerce_search_coveo
+
+Use commerce_search_coveo to retrieve normalized product results from Coveo Commerce Search. Ideal for shopper-facing product discovery workflows.
+
+**Input:**
+- `query` (string)
+- `numberOfResults` (int, optional, default: 5, min: 1, max: 20)
+- `page` (int, optional, default: 0)
+
+**Output:** JSON payload containing `query`, `page`, `perPage`, `totalCount`, and normalized `products`.
 
 ### 🛠️ passage_retrieval
 
@@ -123,6 +136,7 @@ sequenceDiagram
 ### Tool-to-Resource Mapping
 
 - `search_coveo` -> `ui://coveo/search`
+- `commerce_search_coveo` -> `ui://coveo/commerce-search`
 - `passage_retrieval` -> `ui://coveo/passages`
 - `answer_question` -> `ui://coveo/answer`
 
@@ -160,7 +174,11 @@ Then, edit the `.env` file with your credentials:
 COVEO_API_KEY="<your-api-key>"
 COVEO_ORGANIZATION_ID="<your-organization-id>"
 COVEO_ANSWER_CONFIG_ID="<your-answer-config-id>"
+COVEO_COMMERCE_TRACKING_ID="<your-commerce-tracking-id>"
+COVEO_COMMERCE_CLIENT_ID="<your-commerce-client-id>"
 ```
+
+`COVEO_COMMERCE_TRACKING_ID` and `COVEO_COMMERCE_CLIENT_ID` are required when calling `commerce_search_coveo`.
 
 ### 3. Install Dependencies
 We recommend using uv for fast dependency management.
@@ -195,6 +213,7 @@ The server supports multiple transport methods:
 
 - **Asynchronous by Design**: Leverages `httpx` and `asyncio` for non-blocking API requests.
 - **Grounded Generative Answering**: Go beyond search results with AI-generated answers complete with citations from your indexed content.
+- **Commerce Product Search**: Query Coveo Commerce Search API and receive normalized product payloads ready for UI rendering.
 - **Semantic Passage Retrieval**: Intelligently extracts the most relevant text snippets, not just whole documents.
 - **Easy Configuration**: Simple setup using a `.env` file for your Coveo credentials.
 - **Multiple Transports**: Supports modern `streamable-http` and direct `STDIO` for client compatibility.

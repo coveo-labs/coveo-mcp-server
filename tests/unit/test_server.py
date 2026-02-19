@@ -4,6 +4,7 @@ import os
 import pytest
 
 from coveo_mcp_server.server import (
+    commerce_search_coveo,
     mcp,
     search_coveo,
     passage_retrieval,
@@ -11,6 +12,7 @@ from coveo_mcp_server.server import (
 )
 from coveo_mcp_server.mcp_apps import (
     ANSWER_APP_URI,
+    COMMERCE_SEARCH_APP_URI,
     MCP_APP_MIME_TYPE,
     PASSAGES_APP_URI,
     SEARCH_APP_URI,
@@ -25,7 +27,9 @@ def mock_env_vars():
     with patch.dict(os.environ, {
         "COVEO_API_KEY": "mock-api-key",
         "COVEO_ORGANIZATION_ID": "mock-org-id",
-        "COVEO_ANSWER_CONFIG_ID": "mock-config-id"
+        "COVEO_ANSWER_CONFIG_ID": "mock-config-id",
+        "COVEO_COMMERCE_TRACKING_ID": "mock-tracking-id",
+        "COVEO_COMMERCE_CLIENT_ID": "58bb4b98-1daa-4767-8c15-90a0ea67645c",
     }):
         yield
 
@@ -88,6 +92,62 @@ async def test_search_coveo_error():
 
         # Verify result
         assert result == {"error": "API error"}
+
+
+@pytest.mark.asyncio
+async def test_commerce_search_coveo_success():
+    """Test successful commerce search."""
+    mock_search_commerce = AsyncMock()
+    mock_search_commerce.return_value = {
+        "query": "backpack",
+        "page": 0,
+        "perPage": 5,
+        "totalCount": 1,
+        "products": [
+            {
+                "productId": "prod-1",
+                "name": "Premium Backpack",
+                "brand": "Coveo",
+                "price": 149.99,
+                "currency": "USD",
+                "clickUri": "https://example.com/products/prod-1",
+            }
+        ],
+    }
+
+    with patch("coveo_mcp_server.server.search_commerce", mock_search_commerce):
+        result = await commerce_search_coveo("backpack", numberOfResults=5, page=0)
+
+    assert result["query"] == "backpack"
+    assert result["perPage"] == 5
+    assert result["totalCount"] == 1
+    assert len(result["products"]) == 1
+    mock_search_commerce.assert_called_once_with(query="backpack", number_of_results=5, page=0)
+
+
+@pytest.mark.asyncio
+async def test_commerce_search_coveo_error():
+    """Test commerce search with upstream error."""
+    mock_search_commerce = AsyncMock()
+    mock_search_commerce.return_value = {"error": "API error"}
+
+    with patch("coveo_mcp_server.server.search_commerce", mock_search_commerce):
+        result = await commerce_search_coveo("backpack")
+
+    assert result == {"error": "API error"}
+
+
+@pytest.mark.asyncio
+async def test_commerce_search_coveo_validation_errors():
+    """Test commerce search validation errors."""
+    result = await commerce_search_coveo("")
+    assert result == {"error": "Query cannot be empty"}
+
+    result = await commerce_search_coveo("backpack", numberOfResults=0)
+    assert result == {"error": "numberOfResults must be between 1 and 20"}
+
+    result = await commerce_search_coveo("backpack", page=-1)
+    assert result == {"error": "page must be greater than or equal to 0"}
 
 
 @pytest.mark.asyncio
@@ -193,6 +253,10 @@ async def test_empty_queries():
     result = await answer_question("")
     assert result == "Error: Query cannot be empty"
 
+    # Test commerce_search_coveo with empty query
+    result = await commerce_search_coveo("")
+    assert result == {"error": "Query cannot be empty"}
+
 
 @pytest.mark.asyncio
 async def test_tool_metadata_contains_mcp_app_links():
@@ -204,6 +268,7 @@ async def test_tool_metadata_contains_mcp_app_links():
         "search_coveo": SEARCH_APP_URI,
         "passage_retrieval": PASSAGES_APP_URI,
         "answer_question": ANSWER_APP_URI,
+        "commerce_search_coveo": COMMERCE_SEARCH_APP_URI,
     }
 
     for tool_name, expected_uri in expected_uris.items():
@@ -233,6 +298,7 @@ def test_load_app_html_returns_compiled_assets():
         SEARCH_APP_URI: 'data-app="search"',
         PASSAGES_APP_URI: 'data-app="passages"',
         ANSWER_APP_URI: 'data-app="answer"',
+        COMMERCE_SEARCH_APP_URI: 'data-app="commerce-search"',
     }
 
     for resource_uri in list_app_resource_uris():

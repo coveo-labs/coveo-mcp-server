@@ -1,9 +1,15 @@
 from typing import Any, Dict
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
-from coveo_mcp_server.coveo_api import make_coveo_request, retrieve_passages, generate_answer
+from coveo_mcp_server.coveo_api import (
+    generate_answer,
+    make_coveo_request,
+    retrieve_passages,
+    search_commerce,
+)
 from coveo_mcp_server.mcp_apps import (
     ANSWER_APP_URI,
+    COMMERCE_SEARCH_APP_URI,
     PASSAGES_APP_URI,
     SEARCH_APP_URI,
     build_mcp_app_resource,
@@ -37,6 +43,14 @@ mcp.add_resource(
         description="MCP App UI for answer_question results.",
     )
 )
+mcp.add_resource(
+    build_mcp_app_resource(
+        COMMERCE_SEARCH_APP_URI,
+        name="coveo-commerce-search-app",
+        title="Coveo Commerce Search App",
+        description="MCP App UI for commerce_search_coveo results.",
+    )
+)
 
 def _tool_meta(resource_uri: str, invoking: str, invoked: str) -> Dict[str, Any]:
     """Build MCP App metadata for a tool."""
@@ -68,6 +82,11 @@ ANSWER_TOOL_META = _tool_meta(
     resource_uri=ANSWER_APP_URI,
     invoking="Generating answer...",
     invoked="Answer ready",
+)
+COMMERCE_SEARCH_TOOL_META = _tool_meta(
+    resource_uri=COMMERCE_SEARCH_APP_URI,
+    invoking="Searching Coveo Commerce...",
+    invoked="Commerce results ready",
 )
 
 
@@ -108,6 +127,36 @@ async def search_coveo(query: str, numberOfResults: int = 5) -> Dict[str, Any]:
     
     if data and "error" not in data:
         return {"results": data.get("results", [])}
+
+    return {"error": data.get("error", "Unknown error occurred") if data else "Unknown error occurred"}
+
+
+@mcp.tool(meta=COMMERCE_SEARCH_TOOL_META)
+async def commerce_search_coveo(query: str, numberOfResults: int = 5, page: int = 0) -> Dict[str, Any]:
+    """
+    Use commerce_search_coveo to search products in Coveo Commerce and return normalized product results.
+
+    Args:
+        query (str): The product search query.
+        numberOfResults (int, optional): Number of products to retrieve. Default: 5. Range: 1-20.
+        page (int, optional): Zero-based result page. Default: 0.
+
+    Returns:
+        Dict[str, Any]: Normalized product search response or an error payload.
+    """
+    query_value = query.strip() if isinstance(query, str) else ""
+    if not query_value:
+        return {"error": "Query cannot be empty"}
+
+    if numberOfResults < 1 or numberOfResults > 20:
+        return {"error": "numberOfResults must be between 1 and 20"}
+
+    if page < 0:
+        return {"error": "page must be greater than or equal to 0"}
+
+    data = await search_commerce(query=query_value, number_of_results=numberOfResults, page=page)
+    if data and "error" not in data:
+        return data
 
     return {"error": data.get("error", "Unknown error occurred") if data else "Unknown error occurred"}
 

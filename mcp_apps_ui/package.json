@@ -7,7 +7,8 @@
     "build:search": "MCP_APP_ENTRY=search vite build",
     "build:passages": "MCP_APP_ENTRY=passages vite build",
     "build:answer": "MCP_APP_ENTRY=answer vite build",
-    "build:ui": "npm run build:search && npm run build:passages && npm run build:answer",
+    "build:commerce-search": "MCP_APP_ENTRY=commerce-search vite build",
+    "build:ui": "npm run build:search && npm run build:passages && npm run build:answer && npm run build:commerce-search",
     "copy:dist": "node ./scripts/copy-dist.mjs",
     "build": "npm run build:ui && npm run copy:dist"
   },

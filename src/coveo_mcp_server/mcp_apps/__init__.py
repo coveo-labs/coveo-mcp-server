@@ -7,6 +7,7 @@ from pydantic import Field
 SEARCH_APP_URI = "ui://coveo/search"
 PASSAGES_APP_URI = "ui://coveo/passages"
 ANSWER_APP_URI = "ui://coveo/answer"
+COMMERCE_SEARCH_APP_URI = "ui://coveo/commerce-search"
 
 MCP_APP_MIME_TYPE = "text/html;profile=mcp-app"
 
@@ -14,12 +15,14 @@ _TOOL_TO_RESOURCE_URI = {
     "search_coveo": SEARCH_APP_URI,
     "passage_retrieval": PASSAGES_APP_URI,
     "answer_question": ANSWER_APP_URI,
+    "commerce_search_coveo": COMMERCE_SEARCH_APP_URI,
 }
 
 _RESOURCE_FILES = {
     SEARCH_APP_URI: "search.html",
     PASSAGES_APP_URI: "passages.html",
     ANSWER_APP_URI: "answer.html",
+    COMMERCE_SEARCH_APP_URI: "commerce-search.html",
 }
 
 _RESOURCE_DIRECTORY = Path(__file__).resolve().parent

@@ -7,11 +7,12 @@ const entry = process.env.MCP_APP_ENTRY;
 const entryMap: Record<string, string> = {
   search: "search.html",
   passages: "passages.html",
-  answer: "answer.html"
+  answer: "answer.html",
+  "commerce-search": "commerce-search.html"
 };
 
 if (!entry || !entryMap[entry]) {
-  throw new Error("Set MCP_APP_ENTRY to one of: search, passages, answer");
+  throw new Error("Set MCP_APP_ENTRY to one of: search, passages, answer, commerce-search");
 }
 
 export default defineConfig({

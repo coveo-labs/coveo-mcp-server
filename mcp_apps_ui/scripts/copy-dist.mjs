@@ -10,7 +10,8 @@ const targetDirectory = resolve(workspaceDirectory, "..", "src", "coveo_mcp_serv
 const appFiles = [
   { app: "search", file: "search.html" },
   { app: "passages", file: "passages.html" },
-  { app: "answer", file: "answer.html" }
+  { app: "answer", file: "answer.html" },
+  { app: "commerce-search", file: "commerce-search.html" }
 ];
 
 await mkdir(targetDirectory, { recursive: true });
