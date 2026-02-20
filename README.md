@@ -74,6 +74,16 @@ Use commerce_search_coveo to retrieve normalized product results from Coveo Comm
 
 **Output:** JSON payload containing `query`, `page`, `perPage`, `totalCount`, and normalized `products`.
 
+### 🛠️ commerce_thumbnail_coveo
+
+Use commerce_thumbnail_coveo as a UI utility tool to fetch one product image as a compact `imageDataUrl`. This keeps `commerce_search_coveo` payloads small while allowing MCP apps to lazy-load thumbnails.
+
+**Input:**
+- `imageUrl` (string)
+- `maxBytes` (int, optional, default: 524288, min: 4096, max: 524288)
+
+**Output:** JSON payload containing `imageUrl` and `imageDataUrl` (or `null` when not retrievable).
+
 ### 🛠️ passage_retrieval
 
 Use passage_retrieval to extract highly relevant text snippets. Useful for building answers, summaries, or new documents from source material.
@@ -140,6 +150,9 @@ sequenceDiagram
 - `passage_retrieval` -> `ui://coveo/passages`
 - `answer_question` -> `ui://coveo/answer`
 
+`commerce_thumbnail_coveo` is app-only (`ui.visibility=["app"]`) and is used by the Commerce app for lazy thumbnail loading.
+The tool is intentionally byte-bounded to reduce host payload overflow risk while still supporting larger catalog images.
+
 Each tool includes UI metadata and invocation status labels. Tool names, inputs, and outputs remain unchanged.
 
 ### Build MCP App Assets
@@ -152,6 +165,7 @@ npm --prefix mcp_apps_ui run build
 ```
 
 Run this build whenever you change files in `mcp_apps_ui/`.
+After rebuilding app HTML, restart the MCP server, reconnect your host (VS Code/Claude/Desktop), and start a fresh tool invocation to avoid stale cached UI bundles.
 
 ## Get Started in 4 steps
 Go from zero to a running Coveo MCP server in minutes.
@@ -176,9 +190,18 @@ COVEO_ORGANIZATION_ID="<your-organization-id>"
 COVEO_ANSWER_CONFIG_ID="<your-answer-config-id>"
 COVEO_COMMERCE_TRACKING_ID="<your-commerce-tracking-id>"
 COVEO_COMMERCE_CLIENT_ID="<your-commerce-client-id>"
+COVEO_COMMERCE_VIEW_URL="mcp://commerce/view"
+COVEO_COMMERCE_THUMBNAIL_TRACE="false"
+ENABLE_MCP_APPS="true"
+ENABLE_MCP_APP_RESOURCES="true"
+ENABLE_MCP_APP_TOOL_META="true"
+MCP_LOG_LEVEL="INFO"
+MCP_DEBUG="false"
 ```
 
 `COVEO_COMMERCE_TRACKING_ID` and `COVEO_COMMERCE_CLIENT_ID` are required when calling `commerce_search_coveo`.
+`COVEO_COMMERCE_VIEW_URL` sets `context.view.url` in Commerce requests. The sample `mcp://commerce/view` is a placeholder context URL.
+Set `COVEO_COMMERCE_THUMBNAIL_TRACE=true` to emit per-thumbnail trace logs (success/failure reason, status, mime, bytes, elapsed time) on server stderr.
 
 ### 3. Install Dependencies
 We recommend using uv for fast dependency management.
@@ -214,10 +237,24 @@ The server supports multiple transport methods:
 - **Asynchronous by Design**: Leverages `httpx` and `asyncio` for non-blocking API requests.
 - **Grounded Generative Answering**: Go beyond search results with AI-generated answers complete with citations from your indexed content.
 - **Commerce Product Search**: Query Coveo Commerce Search API and receive normalized product payloads ready for UI rendering.
+- **Host-Agnostic Thumbnails**: The Commerce app lazy-loads thumbnails through `commerce_thumbnail_coveo` so main search payloads stay compact.
 - **Semantic Passage Retrieval**: Intelligently extracts the most relevant text snippets, not just whole documents.
 - **Easy Configuration**: Simple setup using a `.env` file for your Coveo credentials.
 - **Multiple Transports**: Supports modern `streamable-http` and direct `STDIO` for client compatibility.
 - **Fully Tested**: Includes a comprehensive test suite with `pytest` to ensure reliability.
+
+### Commerce Thumbnail Troubleshooting
+
+When `COVEO_COMMERCE_THUMBNAIL_TRACE=true`, each thumbnail fetch logs `event=start|success|fail` with a `reason` on failures:
+
+- `content_length_over_limit`: response `Content-Length` exceeds `maxBytes`.
+- `payload_over_limit`: streamed image bytes exceeded `maxBytes`.
+- `mime_not_allowed`: response MIME type is not an allowed image type.
+
+Interpretation tips:
+
+- If many failures are `content_length_over_limit`, increase `maxBytes` in app calls only if host payload limits allow it.
+- If traces show an unexpected old `maxBytes` value, your host may be serving a cached app bundle; rebuild, restart server, and reconnect host.
 
 ## Development & Testing
 

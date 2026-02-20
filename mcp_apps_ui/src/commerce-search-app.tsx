@@ -13,6 +13,7 @@ import {
   ListSize16Px,
   SearchSize16Px
 } from "@coveord/plasma-react-icons";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { extractPayloadCandidates } from "./shared/parsing";
@@ -25,6 +26,7 @@ type CommerceProduct = {
   brand?: string | null;
   description?: string | null;
   imageUrl?: string | null;
+  imageDataUrl?: string | null;
   clickUri?: string | null;
   price?: number | null;
   currency?: string | null;
@@ -119,9 +121,32 @@ const runtimeOptions = {
 };
 
 const DESCRIPTION_MAX_LINES = 4;
+const THUMBNAIL_TOOL_NAME = "commerce_thumbnail_coveo";
+const THUMBNAIL_TOOL_MAX_BYTES = 524_288;
+const THUMBNAIL_PREFETCH_LIMIT = 20;
+
+function parseThumbnailDataUrl(toolResult: unknown): string | null {
+  const candidates = extractPayloadCandidates(toolResult);
+  for (const candidate of candidates) {
+    if (typeof candidate.error === "string") {
+      return null;
+    }
+
+    const dataUrl = candidate.imageDataUrl;
+    if (typeof dataUrl === "string" && dataUrl.startsWith("data:image/")) {
+      return dataUrl;
+    }
+  }
+
+  return null;
+}
 
 function CommerceSearchApp() {
   const state = useToolRuntime<CommercePayload>(runtimeOptions);
+  const thumbnailCacheRef = useRef<Record<string, string>>({});
+  const thumbnailInFlightRef = useRef<Set<string>>(new Set());
+  const [thumbnailByUrl, setThumbnailByUrl] = useState<Record<string, string>>({});
+  const [failedImageSources, setFailedImageSources] = useState<Record<string, boolean>>({});
   const payload = state.payload ?? {
     query: "",
     page: 0,
@@ -130,6 +155,87 @@ function CommerceSearchApp() {
     products: []
   };
   const products = payload.products;
+
+  useEffect(() => {
+    setFailedImageSources({});
+  }, [payload.query, payload.page, payload.perPage]);
+
+  useEffect(() => {
+    if (state.phase !== "ready" || !state.callTool) {
+      return;
+    }
+
+    const candidates = Array.from(
+      new Set(
+        products
+          .slice(0, THUMBNAIL_PREFETCH_LIMIT)
+          .map((product) => product.imageUrl?.trim())
+          .filter((value): value is string => Boolean(value))
+      )
+    );
+
+    if (candidates.length === 0) {
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadThumbnails = async () => {
+      const tasks: Promise<void>[] = [];
+
+      for (const imageUrl of candidates) {
+        if (thumbnailCacheRef.current[imageUrl]) {
+          continue;
+        }
+
+        if (thumbnailInFlightRef.current.has(imageUrl)) {
+          continue;
+        }
+
+        thumbnailInFlightRef.current.add(imageUrl);
+        tasks.push(
+          (async () => {
+            try {
+              const result = await state.callTool?.(THUMBNAIL_TOOL_NAME, {
+                imageUrl,
+                maxBytes: THUMBNAIL_TOOL_MAX_BYTES
+              });
+              if (cancelled) {
+                return;
+              }
+
+              const dataUrl = parseThumbnailDataUrl(result);
+              if (!dataUrl) {
+                return;
+              }
+
+              thumbnailCacheRef.current[imageUrl] = dataUrl;
+              setThumbnailByUrl((previous) => {
+                if (previous[imageUrl] === dataUrl) {
+                  return previous;
+                }
+                return { ...previous, [imageUrl]: dataUrl };
+              });
+            } catch {
+              // Best effort only. Card keeps its fallback image behavior.
+            } finally {
+              thumbnailInFlightRef.current.delete(imageUrl);
+            }
+          })()
+        );
+      }
+
+      if (tasks.length > 0) {
+        await Promise.allSettled(tasks);
+      }
+    };
+
+    void loadThumbnails();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [products, state.callTool, state.phase]);
 
   return (
     <ToolAppShell
@@ -165,16 +271,28 @@ function CommerceSearchApp() {
             const description = product.description?.trim() || "No description available.";
             const brand = product.brand?.trim();
             const href = product.clickUri?.trim();
+            const imageDataUrl = product.imageDataUrl?.trim();
             const imageUrl = product.imageUrl?.trim();
+            const fetchedImageDataUrl = imageUrl ? thumbnailByUrl[imageUrl] : undefined;
+            const imageSource = imageDataUrl || fetchedImageDataUrl || imageUrl;
+            const imageSourceFailed = imageSource ? Boolean(failedImageSources[imageSource]) : false;
             const priceLabel = formatPrice(product.price, product.currency);
 
             return (
               <Card key={`${product.productId ?? title}-${index}`} withBorder radius="md" padding="md">
                 <Group align="flex-start" wrap="nowrap" gap="md">
-                  {imageUrl ? (
+                  {imageSource && !imageSourceFailed ? (
                     <img
-                      src={imageUrl}
+                      src={imageSource}
                       alt={title}
+                      onError={() => {
+                        setFailedImageSources((previous) => {
+                          if (!imageSource || previous[imageSource]) {
+                            return previous;
+                          }
+                          return { ...previous, [imageSource]: true };
+                        });
+                      }}
                       style={{
                         width: 88,
                         height: 88,

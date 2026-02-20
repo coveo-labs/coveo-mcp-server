@@ -1,8 +1,13 @@
+import os
 from typing import Any, Dict
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
 from coveo_mcp_server.coveo_api import (
+    COMMERCE_THUMBNAIL_DEFAULT_MAX_BYTES,
+    COMMERCE_THUMBNAIL_MAX_BYTES,
+    COMMERCE_THUMBNAIL_MIN_BYTES,
     generate_answer,
+    get_commerce_thumbnail,
     make_coveo_request,
     retrieve_passages,
     search_commerce,
@@ -19,41 +24,62 @@ load_dotenv()
 
 mcp = FastMCP("coveo_mcp_server", stateless_http=True, json_response=True)
 
-mcp.add_resource(
-    build_mcp_app_resource(
-        SEARCH_APP_URI,
-        name="coveo-search-app",
-        title="Coveo Search App",
-        description="MCP App UI for search_coveo results.",
-    )
+def _env_true(name: str, default: str = "true") -> bool:
+    return os.getenv(name, default).strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+ENABLE_MCP_APPS = _env_true("ENABLE_MCP_APPS", "true")
+ENABLE_MCP_APP_RESOURCES = ENABLE_MCP_APPS and _env_true(
+    "ENABLE_MCP_APP_RESOURCES", "true"
 )
-mcp.add_resource(
-    build_mcp_app_resource(
-        PASSAGES_APP_URI,
-        name="coveo-passages-app",
-        title="Coveo Passages App",
-        description="MCP App UI for passage_retrieval results.",
-    )
+ENABLE_MCP_APP_TOOL_META = ENABLE_MCP_APPS and _env_true(
+    "ENABLE_MCP_APP_TOOL_META", "true"
 )
-mcp.add_resource(
-    build_mcp_app_resource(
-        ANSWER_APP_URI,
-        name="coveo-answer-app",
-        title="Coveo Answer App",
-        description="MCP App UI for answer_question results.",
+
+if ENABLE_MCP_APP_RESOURCES:
+    mcp.add_resource(
+        build_mcp_app_resource(
+            SEARCH_APP_URI,
+            name="coveo-search-app",
+            title="Coveo Search App",
+            description="MCP App UI for search_coveo results.",
+        )
     )
-)
-mcp.add_resource(
-    build_mcp_app_resource(
-        COMMERCE_SEARCH_APP_URI,
-        name="coveo-commerce-search-app",
-        title="Coveo Commerce Search App",
-        description="MCP App UI for commerce_search_coveo results.",
+    mcp.add_resource(
+        build_mcp_app_resource(
+            PASSAGES_APP_URI,
+            name="coveo-passages-app",
+            title="Coveo Passages App",
+            description="MCP App UI for passage_retrieval results.",
+        )
     )
-)
+    mcp.add_resource(
+        build_mcp_app_resource(
+            ANSWER_APP_URI,
+            name="coveo-answer-app",
+            title="Coveo Answer App",
+            description="MCP App UI for answer_question results.",
+        )
+    )
+    mcp.add_resource(
+        build_mcp_app_resource(
+            COMMERCE_SEARCH_APP_URI,
+            name="coveo-commerce-search-app",
+            title="Coveo Commerce Search App",
+            description="MCP App UI for commerce_search_coveo results.",
+        )
+    )
 
 def _tool_meta(resource_uri: str, invoking: str, invoked: str) -> Dict[str, Any]:
     """Build MCP App metadata for a tool."""
+    if not ENABLE_MCP_APP_TOOL_META:
+        return {}
+
     return {
         "ui": {
             "resourceUri": resource_uri,
@@ -63,6 +89,27 @@ def _tool_meta(resource_uri: str, invoking: str, invoked: str) -> Dict[str, Any]
             },
         },
         "ui/resourceUri": resource_uri,
+        "ui/toolInvocation/invoking": invoking,
+        "ui/toolInvocation/invoked": invoked,
+    }
+
+
+def _app_only_tool_meta(resource_uri: str, invoking: str, invoked: str) -> Dict[str, Any]:
+    """Build MCP App metadata for tools intended to be called only from an app."""
+    if not ENABLE_MCP_APP_TOOL_META:
+        return {}
+
+    return {
+        "ui": {
+            "resourceUri": resource_uri,
+            "visibility": ["app"],
+            "toolInvocation": {
+                "invoking": invoking,
+                "invoked": invoked,
+            },
+        },
+        "ui/resourceUri": resource_uri,
+        "ui/visibility": ["app"],
         "ui/toolInvocation/invoking": invoking,
         "ui/toolInvocation/invoked": invoked,
     }
@@ -87,6 +134,11 @@ COMMERCE_SEARCH_TOOL_META = _tool_meta(
     resource_uri=COMMERCE_SEARCH_APP_URI,
     invoking="Searching Coveo Commerce...",
     invoked="Commerce results ready",
+)
+COMMERCE_THUMBNAIL_TOOL_META = _app_only_tool_meta(
+    resource_uri=COMMERCE_SEARCH_APP_URI,
+    invoking="Loading product thumbnail...",
+    invoked="Thumbnail ready",
 )
 
 
@@ -155,6 +207,42 @@ async def commerce_search_coveo(query: str, numberOfResults: int = 5, page: int 
         return {"error": "page must be greater than or equal to 0"}
 
     data = await search_commerce(query=query_value, number_of_results=numberOfResults, page=page)
+    if data and "error" not in data:
+        return data
+
+    return {"error": data.get("error", "Unknown error occurred") if data else "Unknown error occurred"}
+
+
+@mcp.tool(meta=COMMERCE_THUMBNAIL_TOOL_META)
+async def commerce_thumbnail_coveo(
+    imageUrl: str,
+    maxBytes: int = COMMERCE_THUMBNAIL_DEFAULT_MAX_BYTES,
+) -> Dict[str, Any]:
+    """
+    Use commerce_thumbnail_coveo to fetch one product thumbnail as a compact data URL.
+    Intended for MCP app UI calls (lazy thumbnail loading), not model-facing retrieval.
+
+    Args:
+        imageUrl (str): Source product image URL.
+        maxBytes (int, optional): Maximum source image bytes to fetch.
+        Default: 524288.
+
+    Returns:
+        Dict[str, Any]: imageUrl + imageDataUrl (or error payload).
+    """
+    image_url_value = imageUrl.strip() if isinstance(imageUrl, str) else ""
+    if not image_url_value:
+        return {"error": "imageUrl cannot be empty"}
+
+    if maxBytes < COMMERCE_THUMBNAIL_MIN_BYTES or maxBytes > COMMERCE_THUMBNAIL_MAX_BYTES:
+        return {
+            "error": (
+                "maxBytes must be between "
+                f"{COMMERCE_THUMBNAIL_MIN_BYTES} and {COMMERCE_THUMBNAIL_MAX_BYTES}"
+            )
+        }
+
+    data = await get_commerce_thumbnail(image_url_value, max_bytes=maxBytes)
     if data and "error" not in data:
         return data
 

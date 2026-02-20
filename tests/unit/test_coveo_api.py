@@ -8,7 +8,10 @@ import pytest
 import httpx
 
 from coveo_mcp_server.coveo_api import (
+    _fetch_image_data_url,
+    _is_safe_remote_image_url,
     format_commerce_search_response,
+    get_commerce_thumbnail,
     generate_answer,
     make_coveo_request,
     format_search_response,
@@ -28,6 +31,7 @@ def mock_env_vars():
         "COVEO_ANSWER_CONFIG_ID": "mock-config-id",
         "COVEO_COMMERCE_TRACKING_ID": "mock-tracking-id",
         "COVEO_COMMERCE_CLIENT_ID": "58bb4b98-1daa-4767-8c15-90a0ea67645c",
+        "COVEO_COMMERCE_VIEW_URL": "https://www.example.com/",
     }):
         yield
 
@@ -546,3 +550,138 @@ async def test_search_commerce_uses_view_url_from_env():
 
     post_call = mock_client.post.call_args
     assert post_call.kwargs["json"]["context"]["view"]["url"] == "https://shop.example.com/category/backpacks"
+
+
+@pytest.mark.asyncio
+async def test_is_safe_remote_image_url_blocks_local_and_non_http_targets():
+    """Only public http/https hosts are accepted for inline thumbnail fetches."""
+    assert not await _is_safe_remote_image_url("data:image/png;base64,AAA")
+    assert not await _is_safe_remote_image_url("https://127.0.0.1/image.png")
+    assert not await _is_safe_remote_image_url("https://10.0.0.10/image.png")
+    assert await _is_safe_remote_image_url("https://8.8.8.8/image.png")
+
+
+@pytest.mark.asyncio
+async def test_fetch_image_data_url_success():
+    """A valid image response should be converted to a base64 data URL."""
+
+    class MockImageResponse:
+        def __init__(self, headers, chunks):
+            self.headers = headers
+            self._chunks = chunks
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc_val, exc_tb):
+            return None
+
+        def raise_for_status(self):
+            return None
+
+        async def aiter_bytes(self):
+            for chunk in self._chunks:
+                yield chunk
+
+    class MockImageClient:
+        def __init__(self, response):
+            self._response = response
+
+        def stream(self, *_args, **_kwargs):
+            return self._response
+
+    response = MockImageResponse(
+        headers={"content-type": "image/png; charset=utf-8"},
+        chunks=[b"\x89PNG\r\n", b"fake-image-bytes"],
+    )
+    client = MockImageClient(response)
+
+    result = await _fetch_image_data_url(
+        client,
+        "https://8.8.8.8/image.png",
+        timeout_seconds=2.0,
+        max_bytes=1_024,
+    )
+
+    assert isinstance(result, str)
+    assert result.startswith("data:image/png;base64,")
+
+
+@pytest.mark.asyncio
+async def test_fetch_image_data_url_rejects_non_image_mime_and_oversize():
+    """Inline conversion should reject invalid MIME types and oversized payloads."""
+
+    class MockImageResponse:
+        def __init__(self, headers, chunks):
+            self.headers = headers
+            self._chunks = chunks
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc_val, exc_tb):
+            return None
+
+        def raise_for_status(self):
+            return None
+
+        async def aiter_bytes(self):
+            for chunk in self._chunks:
+                yield chunk
+
+    class MockImageClient:
+        def __init__(self, response):
+            self._response = response
+
+        def stream(self, *_args, **_kwargs):
+            return self._response
+
+    non_image_result = await _fetch_image_data_url(
+        MockImageClient(MockImageResponse({"content-type": "text/html"}, [b"<html>"])),
+        "https://8.8.8.8/asset",
+        timeout_seconds=2.0,
+        max_bytes=1_024,
+    )
+    assert non_image_result is None
+
+    oversized_result = await _fetch_image_data_url(
+        MockImageClient(MockImageResponse({"content-type": "image/jpeg"}, [b"a" * 50])),
+        "https://8.8.8.8/asset.jpg",
+        timeout_seconds=2.0,
+        max_bytes=16,
+    )
+    assert oversized_result is None
+
+
+@pytest.mark.asyncio
+async def test_get_commerce_thumbnail_success():
+    """Thumbnail helper should return normalized image data URL payload."""
+    with patch(
+        "coveo_mcp_server.coveo_api._fetch_image_data_url",
+        AsyncMock(return_value="data:image/png;base64,AAA"),
+    ):
+        result = await get_commerce_thumbnail("https://cdn.example.com/kayak.png", max_bytes=65536)
+
+    assert result == {
+        "imageUrl": "https://cdn.example.com/kayak.png",
+        "imageDataUrl": "data:image/png;base64,AAA",
+    }
+
+
+@pytest.mark.asyncio
+async def test_get_commerce_thumbnail_clamps_max_bytes_to_configured_limit():
+    """Thumbnail helper clamps oversized max_bytes input to configured max."""
+    mock_fetch = AsyncMock(return_value="data:image/png;base64,AAA")
+
+    with patch("coveo_mcp_server.coveo_api._fetch_image_data_url", mock_fetch):
+        await get_commerce_thumbnail("https://cdn.example.com/kayak.png", max_bytes=999_999)
+
+    assert mock_fetch.call_count == 1
+    assert mock_fetch.call_args.kwargs["max_bytes"] == 524_288
+
+
+@pytest.mark.asyncio
+async def test_get_commerce_thumbnail_validation_error():
+    """Thumbnail helper validates non-empty image URL."""
+    result = await get_commerce_thumbnail("   ")
+    assert result == {"error": "imageUrl cannot be empty"}

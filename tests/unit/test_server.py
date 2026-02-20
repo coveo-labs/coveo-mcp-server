@@ -4,6 +4,7 @@ import os
 import pytest
 
 from coveo_mcp_server.server import (
+    commerce_thumbnail_coveo,
     commerce_search_coveo,
     mcp,
     search_coveo,
@@ -151,6 +152,52 @@ async def test_commerce_search_coveo_validation_errors():
 
 
 @pytest.mark.asyncio
+async def test_commerce_thumbnail_coveo_success():
+    """Test successful commerce thumbnail retrieval."""
+    mock_thumbnail_tool = AsyncMock()
+    mock_thumbnail_tool.return_value = {
+        "imageUrl": "https://cdn.example.com/kayak.jpg",
+        "imageDataUrl": "data:image/jpeg;base64,AAA",
+    }
+
+    with patch("coveo_mcp_server.server.get_commerce_thumbnail", mock_thumbnail_tool):
+        result = await commerce_thumbnail_coveo("https://cdn.example.com/kayak.jpg", maxBytes=65536)
+
+    assert result["imageUrl"] == "https://cdn.example.com/kayak.jpg"
+    assert result["imageDataUrl"] == "data:image/jpeg;base64,AAA"
+    mock_thumbnail_tool.assert_called_once_with("https://cdn.example.com/kayak.jpg", max_bytes=65536)
+
+
+@pytest.mark.asyncio
+async def test_commerce_thumbnail_coveo_uses_default_max_bytes():
+    """Thumbnail tool should use configured default maxBytes when omitted."""
+    mock_thumbnail_tool = AsyncMock()
+    mock_thumbnail_tool.return_value = {
+        "imageUrl": "https://cdn.example.com/kayak.jpg",
+        "imageDataUrl": "data:image/jpeg;base64,AAA",
+    }
+
+    with patch("coveo_mcp_server.server.get_commerce_thumbnail", mock_thumbnail_tool):
+        result = await commerce_thumbnail_coveo("https://cdn.example.com/kayak.jpg")
+
+    assert result["imageDataUrl"] == "data:image/jpeg;base64,AAA"
+    mock_thumbnail_tool.assert_called_once_with("https://cdn.example.com/kayak.jpg", max_bytes=524288)
+
+
+@pytest.mark.asyncio
+async def test_commerce_thumbnail_coveo_validation_errors():
+    """Test thumbnail tool validation errors."""
+    result = await commerce_thumbnail_coveo("")
+    assert result == {"error": "imageUrl cannot be empty"}
+
+    result = await commerce_thumbnail_coveo("https://cdn.example.com/kayak.jpg", maxBytes=2048)
+    assert result == {"error": "maxBytes must be between 4096 and 524288"}
+
+    result = await commerce_thumbnail_coveo("https://cdn.example.com/kayak.jpg", maxBytes=524289)
+    assert result == {"error": "maxBytes must be between 4096 and 524288"}
+
+
+@pytest.mark.asyncio
 async def test_passage_retrieval_success():
     """Test successful passage retrieval."""
     # Create mock passages as dictionaries (not MagicMock objects)
@@ -279,6 +326,14 @@ async def test_tool_metadata_contains_mcp_app_links():
         assert metadata["ui/resourceUri"] == expected_uri
         assert isinstance(metadata["ui"]["toolInvocation"]["invoking"], str)
         assert isinstance(metadata["ui"]["toolInvocation"]["invoked"], str)
+
+    thumbnail_tool = tools_by_name["commerce_thumbnail_coveo"]
+    thumbnail_meta = thumbnail_tool.model_dump(by_alias=True).get("_meta")
+    assert thumbnail_meta is not None
+    assert thumbnail_meta["ui"]["resourceUri"] == COMMERCE_SEARCH_APP_URI
+    assert thumbnail_meta["ui/resourceUri"] == COMMERCE_SEARCH_APP_URI
+    assert thumbnail_meta["ui"]["visibility"] == ["app"]
+    assert thumbnail_meta["ui/visibility"] == ["app"]
 
 
 @pytest.mark.asyncio

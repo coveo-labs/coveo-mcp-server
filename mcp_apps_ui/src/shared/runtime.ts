@@ -6,6 +6,8 @@ import {
 } from "@modelcontextprotocol/ext-apps";
 import { useEffect, useState } from "react";
 
+export type CallToolFn = (name: string, argumentsPayload: Record<string, unknown>) => Promise<unknown>;
+
 export type ToolRuntimePhase = "waiting" | "loading" | "ready" | "empty" | "error" | "cancelled";
 
 export type ToolRuntimeState<TPayload> = {
@@ -13,6 +15,7 @@ export type ToolRuntimeState<TPayload> = {
   message: string;
   payload?: TPayload;
   arguments?: Record<string, unknown>;
+  callTool?: CallToolFn;
 };
 
 export type ParsedPayload<TPayload> = {
@@ -71,6 +74,7 @@ export function useToolRuntime<TPayload>(options: UseToolRuntimeOptions<TPayload
     phase: "waiting",
     message: options.waitingMessage
   });
+  const [callTool, setCallTool] = useState<CallToolFn | undefined>(undefined);
 
   useEffect(() => {
     const app = new App({
@@ -210,6 +214,10 @@ export function useToolRuntime<TPayload>(options: UseToolRuntimeOptions<TPayload
       .connect()
       .then(() => {
         applyHostContext(app.getHostContext());
+        setCallTool(() => {
+          return (name: string, argumentsPayload: Record<string, unknown>) =>
+            app.callServerTool({ name, arguments: argumentsPayload });
+        });
       })
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : "Unknown error while connecting app";
@@ -222,6 +230,7 @@ export function useToolRuntime<TPayload>(options: UseToolRuntimeOptions<TPayload
 
     return () => {
       clearPendingFallback();
+      setCallTool(undefined);
     };
   }, [
     options.appName,
@@ -235,5 +244,8 @@ export function useToolRuntime<TPayload>(options: UseToolRuntimeOptions<TPayload
     options.waitingMessage
   ]);
 
-  return state;
+  return {
+    ...state,
+    callTool
+  };
 }

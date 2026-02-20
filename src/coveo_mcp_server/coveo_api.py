@@ -1,4 +1,12 @@
+import asyncio
+import base64
+import ipaddress
+import logging
 import os
+import socket
+import time
+from uuid import uuid4
+from urllib.parse import urlparse
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import httpx
 import json
@@ -19,6 +27,18 @@ COMMERCE_TRACKING_ID = os.getenv("COVEO_COMMERCE_TRACKING_ID")
 COMMERCE_CLIENT_ID = os.getenv("COVEO_COMMERCE_CLIENT_ID")
 COMMERCE_VIEW_URL = os.getenv("COVEO_COMMERCE_VIEW_URL")
 USER_AGENT = "coveo-mcp-server/1.0"
+DEFAULT_COMMERCE_VIEW_URL = "https://www.example.com/"
+COMMERCE_THUMBNAIL_TIMEOUT_SECONDS = 2.0
+COMMERCE_THUMBNAIL_MIN_BYTES = 4_096
+COMMERCE_THUMBNAIL_DEFAULT_MAX_BYTES = 524_288
+COMMERCE_THUMBNAIL_MAX_BYTES = 524_288
+INLINE_IMAGE_ALLOWED_MIME_TYPES = {
+    "image/gif",
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+}
+LOGGER = logging.getLogger("coveo_mcp_server.commerce")
 
 @dataclass
 class SearchContext:
@@ -129,6 +149,29 @@ def _first_non_empty_string(record: Dict[str, Any], keys: Sequence[str]) -> Opti
     return None
 
 
+def _thumbnail_trace_enabled() -> bool:
+    return os.getenv("COVEO_COMMERCE_THUMBNAIL_TRACE", "false").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _elapsed_ms(start_time: float) -> int:
+    return int((time.perf_counter() - start_time) * 1000)
+
+
+def _sanitize_url_for_trace(image_url: str) -> str:
+    parsed = urlparse(image_url)
+    if not parsed.scheme or not parsed.hostname:
+        return image_url[:120]
+
+    path = parsed.path or "/"
+    normalized_path = path[:117] + "..." if len(path) > 120 else path
+    return f"{parsed.scheme}://{parsed.hostname}{normalized_path}"
+
+
 def _extract_image_url(product: Dict[str, Any]) -> Optional[str]:
     for key in (
         "ec_images",
@@ -232,6 +275,228 @@ def _extract_total_count(response: Dict[str, Any], depth: int = 0) -> Optional[i
     return None
 
 
+async def _is_safe_remote_image_url(image_url: str) -> bool:
+    parsed = urlparse(image_url)
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return False
+
+    hostname = parsed.hostname
+    if not hostname:
+        return False
+
+    normalized_host = hostname.strip().lower().rstrip(".")
+    if not normalized_host:
+        return False
+
+    if normalized_host == "localhost" or normalized_host.endswith(".localhost"):
+        return False
+
+    try:
+        host_ip = ipaddress.ip_address(normalized_host)
+        return host_ip.is_global
+    except ValueError:
+        pass
+
+    loop = asyncio.get_running_loop()
+    try:
+        address_info = await asyncio.wait_for(
+            loop.getaddrinfo(normalized_host, None, proto=socket.IPPROTO_TCP),
+            timeout=1.5,
+        )
+    except (socket.gaierror, asyncio.TimeoutError):
+        return False
+    except Exception:
+        return False
+
+    if not address_info:
+        return False
+
+    for _, _, _, _, sockaddr in address_info:
+        if not sockaddr:
+            return False
+
+        try:
+            resolved_ip = ipaddress.ip_address(sockaddr[0])
+        except ValueError:
+            return False
+
+        if not resolved_ip.is_global:
+            return False
+
+    return True
+
+
+async def _fetch_image_data_url(
+    client: httpx.AsyncClient, image_url: str, *, timeout_seconds: float, max_bytes: int
+) -> Optional[str]:
+    trace_enabled = _thumbnail_trace_enabled()
+    trace_id = uuid4().hex[:10]
+    start_time = time.perf_counter()
+    safe_url = _sanitize_url_for_trace(image_url)
+
+    if trace_enabled:
+        LOGGER.info(
+            "commerce_thumbnail trace_id=%s event=start url=%s max_bytes=%d timeout_ms=%d",
+            trace_id,
+            safe_url,
+            max_bytes,
+            int(timeout_seconds * 1000),
+        )
+
+    if not await _is_safe_remote_image_url(image_url):
+        if trace_enabled:
+            LOGGER.info(
+                "commerce_thumbnail trace_id=%s event=fail reason=unsafe_url url=%s elapsed_ms=%d",
+                trace_id,
+                safe_url,
+                _elapsed_ms(start_time),
+            )
+        return None
+
+    try:
+        async with client.stream(
+            "GET",
+            image_url,
+            headers={"User-Agent": USER_AGENT},
+            timeout=timeout_seconds,
+            follow_redirects=False,
+        ) as response:
+            status_code = int(getattr(response, "status_code", 200))
+
+            if 300 <= status_code < 400:
+                if trace_enabled:
+                    LOGGER.info(
+                        "commerce_thumbnail trace_id=%s event=fail reason=redirect_status url=%s status=%d elapsed_ms=%d",
+                        trace_id,
+                        safe_url,
+                        status_code,
+                        _elapsed_ms(start_time),
+                    )
+                return None
+
+            response.raise_for_status()
+
+            mime_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            if mime_type not in INLINE_IMAGE_ALLOWED_MIME_TYPES:
+                if trace_enabled:
+                    LOGGER.info(
+                        "commerce_thumbnail trace_id=%s event=fail reason=mime_not_allowed url=%s mime=%s elapsed_ms=%d",
+                        trace_id,
+                        safe_url,
+                        mime_type or "unknown",
+                        _elapsed_ms(start_time),
+                    )
+                return None
+
+            content_length = _coerce_int(response.headers.get("content-length"))
+            if content_length is not None and content_length > max_bytes:
+                if trace_enabled:
+                    LOGGER.info(
+                        "commerce_thumbnail trace_id=%s event=fail reason=content_length_over_limit url=%s content_length=%d max_bytes=%d elapsed_ms=%d",
+                        trace_id,
+                        safe_url,
+                        content_length,
+                        max_bytes,
+                        _elapsed_ms(start_time),
+                    )
+                return None
+
+            image_bytes = bytearray()
+            async for chunk in response.aiter_bytes():
+                if not chunk:
+                    continue
+                image_bytes.extend(chunk)
+                if len(image_bytes) > max_bytes:
+                    if trace_enabled:
+                        LOGGER.info(
+                            "commerce_thumbnail trace_id=%s event=fail reason=payload_over_limit url=%s bytes_read=%d max_bytes=%d elapsed_ms=%d",
+                            trace_id,
+                            safe_url,
+                            len(image_bytes),
+                            max_bytes,
+                            _elapsed_ms(start_time),
+                        )
+                    return None
+
+            if not image_bytes:
+                if trace_enabled:
+                    LOGGER.info(
+                        "commerce_thumbnail trace_id=%s event=fail reason=empty_body url=%s elapsed_ms=%d",
+                        trace_id,
+                        safe_url,
+                        _elapsed_ms(start_time),
+                    )
+                return None
+
+            encoded = base64.b64encode(bytes(image_bytes)).decode("ascii")
+            if trace_enabled:
+                LOGGER.info(
+                    "commerce_thumbnail trace_id=%s event=success url=%s status=%d mime=%s bytes_read=%d elapsed_ms=%d",
+                    trace_id,
+                    safe_url,
+                    status_code,
+                    mime_type,
+                    len(image_bytes),
+                    _elapsed_ms(start_time),
+                )
+            return f"data:{mime_type};base64,{encoded}"
+    except httpx.TimeoutException:
+        if trace_enabled:
+            LOGGER.info(
+                "commerce_thumbnail trace_id=%s event=fail reason=timeout url=%s elapsed_ms=%d",
+                trace_id,
+                safe_url,
+                _elapsed_ms(start_time),
+            )
+        return None
+    except httpx.HTTPStatusError as exception:
+        status_code = exception.response.status_code if exception.response is not None else -1
+        if trace_enabled:
+            LOGGER.info(
+                "commerce_thumbnail trace_id=%s event=fail reason=http_error url=%s status=%d elapsed_ms=%d",
+                trace_id,
+                safe_url,
+                status_code,
+                _elapsed_ms(start_time),
+            )
+        return None
+    except Exception:
+        # Best effort only. A thumbnail fetch failure must not fail the tool call.
+        if trace_enabled:
+            LOGGER.info(
+                "commerce_thumbnail trace_id=%s event=fail reason=exception url=%s elapsed_ms=%d",
+                trace_id,
+                safe_url,
+                _elapsed_ms(start_time),
+            )
+        return None
+
+
+async def get_commerce_thumbnail(
+    image_url: str,
+    max_bytes: int = COMMERCE_THUMBNAIL_DEFAULT_MAX_BYTES,
+) -> Dict[str, Any]:
+    """Fetch a single Commerce product image as a base64 data URL."""
+    normalized_url = image_url.strip() if isinstance(image_url, str) else ""
+    if not normalized_url:
+        return {"error": "imageUrl cannot be empty"}
+
+    bounded_max_bytes = max(COMMERCE_THUMBNAIL_MIN_BYTES, min(COMMERCE_THUMBNAIL_MAX_BYTES, max_bytes))
+
+    async with httpx.AsyncClient() as client:
+        image_data_url = await _fetch_image_data_url(
+            client,
+            normalized_url,
+            timeout_seconds=COMMERCE_THUMBNAIL_TIMEOUT_SECONDS,
+            max_bytes=bounded_max_bytes,
+        )
+
+    return {
+        "imageUrl": normalized_url,
+        "imageDataUrl": image_data_url,
+    }
+
+
 def _normalize_commerce_product(product: Dict[str, Any]) -> Dict[str, Any]:
     price, currency = _extract_price_and_currency(product)
     return {
@@ -301,7 +566,7 @@ async def search_commerce(query: str, number_of_results: int = 5, page: int = 0)
     organization_id = (os.getenv("COVEO_ORGANIZATION_ID") or ORG_ID or "").strip()
     tracking_id = (os.getenv("COVEO_COMMERCE_TRACKING_ID") or COMMERCE_TRACKING_ID or "").strip()
     client_id = (os.getenv("COVEO_COMMERCE_CLIENT_ID") or COMMERCE_CLIENT_ID or "").strip()
-    view_url = (os.getenv("COVEO_COMMERCE_VIEW_URL") or COMMERCE_VIEW_URL or "").strip() or "https://www.example.com/"
+    view_url = (os.getenv("COVEO_COMMERCE_VIEW_URL") or COMMERCE_VIEW_URL or "").strip() or DEFAULT_COMMERCE_VIEW_URL
 
     if not api_key:
         return {"error": "COVEO_API_KEY is not configured"}
