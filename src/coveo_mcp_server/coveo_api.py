@@ -28,6 +28,9 @@ COMMERCE_CLIENT_ID = os.getenv("COVEO_COMMERCE_CLIENT_ID")
 COMMERCE_VIEW_URL = os.getenv("COVEO_COMMERCE_VIEW_URL")
 USER_AGENT = "coveo-mcp-server/1.0"
 DEFAULT_COMMERCE_VIEW_URL = "https://www.example.com/"
+COMMERCE_SEARCH_MIN_RESULTS = 1
+COMMERCE_SEARCH_DEFAULT_RESULTS = 5
+COMMERCE_SEARCH_MAX_RESULTS = 20
 COMMERCE_THUMBNAIL_TIMEOUT_SECONDS = 2.0
 COMMERCE_THUMBNAIL_MIN_BYTES = 4_096
 COMMERCE_THUMBNAIL_DEFAULT_MAX_BYTES = 524_288
@@ -229,6 +232,145 @@ def _extract_price_and_currency(product: Dict[str, Any]) -> Tuple[Optional[float
                 return parsed_value, currency
 
     return None, currency
+
+
+def _extract_first_dict(product: Dict[str, Any], keys: Sequence[str]) -> Optional[Dict[str, Any]]:
+    for key in keys:
+        value = product.get(key)
+        if isinstance(value, dict) and value:
+            return value
+    return None
+
+
+def _coerce_float_from_product(product: Dict[str, Any], keys: Sequence[str]) -> Optional[float]:
+    nested_keys = ("value", "amount", "rating", "score", "avg", "average", "count")
+    for key in keys:
+        value = product.get(key)
+        if isinstance(value, dict):
+            for nested_key in nested_keys:
+                parsed = _coerce_float(value.get(nested_key))
+                if parsed is not None:
+                    return parsed
+        else:
+            parsed = _coerce_float(value)
+            if parsed is not None:
+                return parsed
+    return None
+
+
+def _coerce_int_from_product(product: Dict[str, Any], keys: Sequence[str]) -> Optional[int]:
+    nested_keys = ("value", "amount", "count", "total")
+    for key in keys:
+        value = product.get(key)
+        if isinstance(value, dict):
+            for nested_key in nested_keys:
+                parsed = _coerce_int(value.get(nested_key))
+                if parsed is not None:
+                    return parsed
+        else:
+            parsed = _coerce_int(value)
+            if parsed is not None:
+                return parsed
+    return None
+
+
+def _sanitize_metadata_value(value: Any, depth: int = 0) -> Any:
+    if depth > 2:
+        return None
+
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped if stripped else None
+
+    if isinstance(value, (int, float, bool)):
+        return value
+
+    if isinstance(value, dict):
+        sanitized: Dict[str, Any] = {}
+        for key, nested_value in value.items():
+            sanitized_value = _sanitize_metadata_value(nested_value, depth + 1)
+            if sanitized_value is not None:
+                sanitized[key] = sanitized_value
+        return sanitized or None
+
+    if isinstance(value, list):
+        sanitized_items = []
+        for item in value[:20]:
+            sanitized_value = _sanitize_metadata_value(item, depth + 1)
+            if sanitized_value is not None:
+                sanitized_items.append(sanitized_value)
+        return sanitized_items or None
+
+    return None
+
+
+def _extract_compact_metadata(product: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    excluded_keys = {
+        "productId",
+        "id",
+        "permanentid",
+        "sku",
+        "ec_product_id",
+        "ec_productid",
+        "name",
+        "title",
+        "ec_name",
+        "ec_title",
+        "brand",
+        "ec_brand",
+        "manufacturer",
+        "vendor",
+        "description",
+        "shortDescription",
+        "excerpt",
+        "ec_description",
+        "imageUrl",
+        "image",
+        "images",
+        "thumbnail",
+        "thumbnailUrl",
+        "mainImage",
+        "ec_images",
+        "ec_image",
+        "ec_image_url",
+        "ec_thumbnail",
+        "clickUri",
+        "clickableuri",
+        "ec_url",
+        "ec_product_url",
+        "productUrl",
+        "uri",
+        "url",
+        "price",
+        "currentPrice",
+        "salePrice",
+        "listPrice",
+        "ec_price",
+        "ec_promo_price",
+        "ec_sale_price",
+        "currency",
+        "currencyCode",
+        "ec_currency",
+        "ec_currency_code",
+        "attributes",
+        "ec_attributes",
+        "specifications",
+        "ec_specifications",
+        "specs",
+        "details",
+        "metadata",
+        "ec_metadata",
+    }
+    metadata: Dict[str, Any] = {}
+    for key, value in product.items():
+        if key in excluded_keys:
+            continue
+
+        sanitized_value = _sanitize_metadata_value(value)
+        if sanitized_value is not None:
+            metadata[key] = sanitized_value
+
+    return metadata or None
 
 
 def _extract_commerce_products(response: Dict[str, Any], depth: int = 0) -> List[Dict[str, Any]]:
@@ -499,6 +641,23 @@ async def get_commerce_thumbnail(
 
 def _normalize_commerce_product(product: Dict[str, Any]) -> Dict[str, Any]:
     price, currency = _extract_price_and_currency(product)
+    customer_rating = _coerce_float_from_product(
+        product,
+        ("customerRating", "rating", "averageRating", "score", "ec_rating"),
+    )
+    review_count = _coerce_int_from_product(
+        product,
+        ("reviewCount", "reviews", "ratingCount", "numberOfReviews", "ec_reviews"),
+    )
+    metadata: Dict[str, Any] = {}
+    explicit_metadata = _extract_first_dict(product, ("metadata", "ec_metadata"))
+    compact_metadata = _extract_compact_metadata(product)
+    if explicit_metadata:
+        metadata.update(explicit_metadata)
+    if compact_metadata:
+        for key, value in compact_metadata.items():
+            metadata.setdefault(key, value)
+
     return {
         "productId": _first_non_empty_string(
             product,
@@ -514,6 +673,14 @@ def _normalize_commerce_product(product: Dict[str, Any]) -> Dict[str, Any]:
         ),
         "price": price,
         "currency": currency,
+        "customerRating": customer_rating,
+        "reviewCount": review_count,
+        "attributes": _extract_first_dict(product, ("attributes", "ec_attributes")),
+        "specifications": _extract_first_dict(
+            product,
+            ("specifications", "ec_specifications", "specs", "details"),
+        ),
+        "metadata": metadata or None,
     }
 
 
@@ -560,8 +727,23 @@ async def make_coveo_request(payload: Dict[str, Any]) -> Optional[Dict[str, Any]
             return {"error": f"Request failed: {str(e)}"}
 
 
-async def search_commerce(query: str, number_of_results: int = 5, page: int = 0) -> Dict[str, Any]:
+async def search_commerce(
+    query: str,
+    number_of_results: int = COMMERCE_SEARCH_DEFAULT_RESULTS,
+    page: int = 0,
+) -> Dict[str, Any]:
     """Search products in Coveo Commerce API and return a normalized payload."""
+    if number_of_results < COMMERCE_SEARCH_MIN_RESULTS or number_of_results > COMMERCE_SEARCH_MAX_RESULTS:
+        return {
+            "error": (
+                "number_of_results must be between "
+                f"{COMMERCE_SEARCH_MIN_RESULTS} and {COMMERCE_SEARCH_MAX_RESULTS}"
+            )
+        }
+
+    if page < 0:
+        return {"error": "page must be greater than or equal to 0"}
+
     api_key = (os.getenv("COVEO_API_KEY") or API_KEY or "").strip()
     organization_id = (os.getenv("COVEO_ORGANIZATION_ID") or ORG_ID or "").strip()
     tracking_id = (os.getenv("COVEO_COMMERCE_TRACKING_ID") or COMMERCE_TRACKING_ID or "").strip()

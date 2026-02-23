@@ -401,6 +401,42 @@ def test_format_commerce_search_response_maps_ec_fields():
     assert product["currency"] == "USD"
 
 
+def test_format_commerce_search_response_includes_comparison_metadata():
+    """Comparison-related metadata should be preserved from commerce products."""
+    response = {
+        "products": [
+            {
+                "productId": "prod-1",
+                "name": "Hydra Suit",
+                "material": "Recycled Nylon",
+                "uvProtection": "UPF 50+",
+                "dryingSpeed": "Quick Dry",
+                "customerRating": "4.6",
+                "reviewCount": "132",
+                "attributes": {
+                    "fit": "Slim",
+                    "season": "Summer",
+                },
+                "specifications": {
+                    "thicknessMm": 3,
+                },
+            }
+        ],
+        "totalCount": 1,
+    }
+
+    formatted = format_commerce_search_response(response, query="hydra", page=0, per_page=5)
+    product = formatted["products"][0]
+
+    assert product["customerRating"] == 4.6
+    assert product["reviewCount"] == 132
+    assert product["attributes"]["fit"] == "Slim"
+    assert product["specifications"]["thicknessMm"] == 3
+    assert product["metadata"]["material"] == "Recycled Nylon"
+    assert product["metadata"]["uvProtection"] == "UPF 50+"
+    assert product["metadata"]["dryingSpeed"] == "Quick Dry"
+
+
 @pytest.mark.asyncio
 async def test_search_commerce_success():
     """Test successful commerce search request and normalization."""
@@ -443,6 +479,41 @@ async def test_search_commerce_success():
     assert post_call.kwargs["json"]["clientId"] == "58bb4b98-1daa-4767-8c15-90a0ea67645c"
     assert post_call.kwargs["json"]["perPage"] == 5
     assert post_call.kwargs["json"]["context"] == {"view": {"url": "https://www.example.com/"}}
+
+
+@pytest.mark.asyncio
+async def test_search_commerce_accepts_max_number_of_results():
+    """Commerce search should support requesting up to 20 products."""
+    mock_response = MagicMock()
+    mock_response.raise_for_status = MagicMock()
+    mock_response.json.return_value = {"products": [], "totalCount": 0}
+
+    mock_client = AsyncMock()
+    mock_client.post = AsyncMock(return_value=mock_response)
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=None)
+
+    with patch("httpx.AsyncClient", return_value=mock_client), \
+         patch("coveo_mcp_server.coveo_api.API_KEY", "mock-api-key"), \
+         patch("coveo_mcp_server.coveo_api.ORG_ID", "mock-org-id"), \
+         patch("coveo_mcp_server.coveo_api.COMMERCE_TRACKING_ID", "mock-tracking-id"):
+        result = await search_commerce("backpack", number_of_results=20, page=0)
+
+    assert result["perPage"] == 20
+    post_call = mock_client.post.call_args
+    assert post_call.kwargs["json"]["perPage"] == 20
+
+
+@pytest.mark.asyncio
+async def test_search_commerce_rejects_out_of_range_number_of_results():
+    """Out-of-range product limits should be rejected before network requests."""
+    with patch("httpx.AsyncClient") as mock_client:
+        low_result = await search_commerce("backpack", number_of_results=0)
+        high_result = await search_commerce("backpack", number_of_results=21)
+
+    assert low_result == {"error": "number_of_results must be between 1 and 20"}
+    assert high_result == {"error": "number_of_results must be between 1 and 20"}
+    mock_client.assert_not_called()
 
 
 @pytest.mark.asyncio

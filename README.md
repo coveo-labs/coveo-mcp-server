@@ -69,10 +69,11 @@ Use commerce_search_coveo to retrieve normalized product results from Coveo Comm
 
 **Input:**
 - `query` (string)
-- `numberOfResults` (int, optional, default: 5, min: 1, max: 20)
+- `numberOfResults` (int, optional, default: 5, min: 1, max: 20, inclusive)
 - `page` (int, optional, default: 0)
 
 **Output:** JSON payload containing `query`, `page`, `perPage`, `totalCount`, and normalized `products`.
+Requests with `numberOfResults` outside `1..20` return a validation error.
 
 ### 🛠️ commerce_thumbnail_coveo
 
@@ -150,6 +151,8 @@ sequenceDiagram
 - `passage_retrieval` -> `ui://coveo/passages`
 - `answer_question` -> `ui://coveo/answer`
 
+The Commerce Search app currently supports eight product display layouts: `List`, `Grid`, `Tile`, `Carousel`, `Gallery`, `Recommended`, `Featured`, and `Comparison`.
+
 `commerce_thumbnail_coveo` is app-only (`ui.visibility=["app"]`) and is used by the Commerce app for lazy thumbnail loading.
 The tool is intentionally byte-bounded to reduce host payload overflow risk while still supporting larger catalog images.
 
@@ -214,22 +217,25 @@ uv pip install -e '.[dev]'
 ### 4. Run the Server
 Start the server. By default, it uses the modern streamable-http transport.
 ```bash
-python -m coveo_mcp_server
+uv run python -m coveo_mcp_server
 ```
 
 The server will be available at http://127.0.0.1:8000/mcp.
+
+If you run with a global Python interpreter, make sure it resolves this project's dependencies (`mcp>=1.26.0`).
+Using an older global `mcp` package can produce shutdown traces such as `ClosedResourceError` in `streamable_http.py`.
 
 #### Alternative Transport Options
 The server supports multiple transport methods:
 
 - **Streamable HTTP** (Default): The new standard for MCP servers
     ```bash
-    python -m coveo_mcp_server
+    uv run python -m coveo_mcp_server
     ```
 
 - **STDIO Transport**: For direct stdio communication
     ```bash
-    USE_STDIO=true python -m coveo_mcp_server
+    USE_STDIO=true uv run python -m coveo_mcp_server
     ```
 
 ## Core Features

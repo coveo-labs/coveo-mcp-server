@@ -3,6 +3,9 @@ from typing import Any, Dict
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
 from coveo_mcp_server.coveo_api import (
+    COMMERCE_SEARCH_DEFAULT_RESULTS,
+    COMMERCE_SEARCH_MAX_RESULTS,
+    COMMERCE_SEARCH_MIN_RESULTS,
     COMMERCE_THUMBNAIL_DEFAULT_MAX_BYTES,
     COMMERCE_THUMBNAIL_MAX_BYTES,
     COMMERCE_THUMBNAIL_MIN_BYTES,
@@ -184,13 +187,18 @@ async def search_coveo(query: str, numberOfResults: int = 5) -> Dict[str, Any]:
 
 
 @mcp.tool(meta=COMMERCE_SEARCH_TOOL_META)
-async def commerce_search_coveo(query: str, numberOfResults: int = 5, page: int = 0) -> Dict[str, Any]:
+async def commerce_search_coveo(
+    query: str,
+    numberOfResults: int = COMMERCE_SEARCH_DEFAULT_RESULTS,
+    page: int = 0,
+) -> Dict[str, Any]:
     """
     Use commerce_search_coveo to search products in Coveo Commerce and return normalized product results.
 
     Args:
         query (str): The product search query.
-        numberOfResults (int, optional): Number of products to retrieve. Default: 5. Range: 1-20.
+        numberOfResults (int, optional): Number of products to retrieve.
+            Default: 5. Range: 1-20.
         page (int, optional): Zero-based result page. Default: 0.
 
     Returns:
@@ -200,8 +208,13 @@ async def commerce_search_coveo(query: str, numberOfResults: int = 5, page: int 
     if not query_value:
         return {"error": "Query cannot be empty"}
 
-    if numberOfResults < 1 or numberOfResults > 20:
-        return {"error": "numberOfResults must be between 1 and 20"}
+    if numberOfResults < COMMERCE_SEARCH_MIN_RESULTS or numberOfResults > COMMERCE_SEARCH_MAX_RESULTS:
+        return {
+            "error": (
+                "numberOfResults must be between "
+                f"{COMMERCE_SEARCH_MIN_RESULTS} and {COMMERCE_SEARCH_MAX_RESULTS}"
+            )
+        }
 
     if page < 0:
         return {"error": "page must be greater than or equal to 0"}

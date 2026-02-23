@@ -127,6 +127,64 @@ async def test_commerce_search_coveo_success():
 
 
 @pytest.mark.asyncio
+async def test_commerce_search_coveo_default_number_of_results():
+    """Default numberOfResults should be 5 when omitted."""
+    mock_search_commerce = AsyncMock()
+    mock_search_commerce.return_value = {
+        "query": "backpack",
+        "page": 0,
+        "perPage": 5,
+        "totalCount": 0,
+        "products": [],
+    }
+
+    with patch("coveo_mcp_server.server.search_commerce", mock_search_commerce):
+        result = await commerce_search_coveo("backpack")
+
+    assert result["perPage"] == 5
+    mock_search_commerce.assert_called_once_with(query="backpack", number_of_results=5, page=0)
+
+
+@pytest.mark.asyncio
+async def test_commerce_search_coveo_accepts_min_and_max_number_of_results():
+    """The tool should allow values from 1 to 20 inclusive."""
+    mock_search_commerce = AsyncMock()
+    mock_search_commerce.side_effect = [
+        {
+            "query": "backpack",
+            "page": 0,
+            "perPage": 1,
+            "totalCount": 1,
+            "products": [],
+        },
+        {
+            "query": "backpack",
+            "page": 0,
+            "perPage": 20,
+            "totalCount": 20,
+            "products": [],
+        },
+    ]
+
+    with patch("coveo_mcp_server.server.search_commerce", mock_search_commerce):
+        min_result = await commerce_search_coveo("backpack", numberOfResults=1)
+        max_result = await commerce_search_coveo("backpack", numberOfResults=20)
+
+    assert min_result["perPage"] == 1
+    assert max_result["perPage"] == 20
+    assert mock_search_commerce.await_args_list[0].kwargs == {
+        "query": "backpack",
+        "number_of_results": 1,
+        "page": 0,
+    }
+    assert mock_search_commerce.await_args_list[1].kwargs == {
+        "query": "backpack",
+        "number_of_results": 20,
+        "page": 0,
+    }
+
+
+@pytest.mark.asyncio
 async def test_commerce_search_coveo_error():
     """Test commerce search with upstream error."""
     mock_search_commerce = AsyncMock()
